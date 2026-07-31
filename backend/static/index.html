@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Recruitment Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      .drag-active { border-color: #1f4e78; background-color: #f8fafc; }
+      .score-badge { border-radius: 9999px; padding: 0.25rem 0.6rem; font-weight: 600; }
+      .score-green { background: #dcfce7; color: #166534; }
+      .score-yellow { background: #fef3c7; color: #92400e; }
+      .score-red { background: #fee2e2; color: #991b1b; }
+      .pill-green { background: #dcfce7; color: #166534; }
+      .pill-yellow { background: #fef3c7; color: #92400e; }
+      .pill-red { background: #fee2e2; color: #991b1b; }
+      .skeleton { background: linear-gradient(90deg, #e5e7eb 25%, #f3f4f6 50%, #e5e7eb 75%); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
+      @keyframes shimmer { to { background-position: -200% 0; } }
+    </style>
+  </head>
+  <body class="bg-slate-100 min-h-screen text-slate-800">
+    <div class="max-w-7xl mx-auto p-4 md:p-8">
+      <header class="mb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div>
+          <h1 class="text-3xl font-semibold text-slate-900">Recruitment Dashboard</h1>
+          <p class="text-slate-600">Review resumes, rank candidates, and export a report.</p>
+        </div>
+        <button id="exportBtn" class="bg-[#1F4E78] text-white px-4 py-2 rounded-lg font-medium hover:bg-[#163a5a] transition disabled:opacity-60">
+          Download Excel Report
+        </button>
+      </header>
+
+      <section class="bg-white rounded-2xl shadow p-6 mb-6">
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div class="rounded-xl border border-slate-200 p-4">
+            <p class="text-sm text-slate-500">Total Resumes Scanned</p>
+            <p id="kpiTotalResumes" class="mt-2 text-3xl font-semibold text-slate-900">0</p>
+          </div>
+          <div class="rounded-xl border border-slate-200 p-4">
+            <p class="text-sm text-slate-500">Eligible Candidates (&gt; 50% score)</p>
+            <p id="kpiEligibleCandidates" class="mt-2 text-3xl font-semibold text-slate-900">0</p>
+          </div>
+          <div class="rounded-xl border border-slate-200 p-4">
+            <p class="text-sm text-slate-500">Top Candidate Score (%)</p>
+            <p id="kpiTopCandidateScore" class="mt-2 text-3xl font-semibold text-slate-900">0%</p>
+          </div>
+          <div class="rounded-xl border border-slate-200 p-4">
+            <p class="text-sm text-slate-500">Shortlisted Count</p>
+            <p id="kpiShortlistedCount" class="mt-2 text-3xl font-semibold text-slate-900">0</p>
+          </div>
+        </div>
+
+        <div class="mt-6 rounded-xl border border-slate-200 p-4">
+          <div class="flex items-center justify-between gap-3">
+            <h3 class="text-lg font-semibold text-slate-900">Most Common Missing Skills Across All Applicants</h3>
+            <span id="skillsSummaryText" class="text-sm text-slate-500">No data yet</span>
+          </div>
+          <div id="missingSkillsBars" class="mt-4 space-y-3"></div>
+        </div>
+      </section>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section class="bg-white rounded-2xl shadow p-6">
+          <h2 class="text-xl font-semibold mb-4">Job & Resume Setup</h2>
+
+          <div class="space-y-4">
+            <div>
+              <label class="block text-sm font-medium mb-1">Job Title</label>
+              <input id="jobTitle" class="w-full border rounded-lg px-3 py-2" placeholder="Software Engineer" />
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium mb-1">Required Skills</label>
+              <input id="requiredSkills" class="w-full border rounded-lg px-3 py-2" placeholder="python, sql, fastapi" />
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-sm font-medium mb-1">Minimum CGPA</label>
+                <input id="minCgpa" type="number" step="0.1" class="w-full border rounded-lg px-3 py-2" value="6" />
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1">Location</label>
+                <input id="location" class="w-full border rounded-lg px-3 py-2" placeholder="Bangalore" />
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium mb-1">Resume Uploads</label>
+              <div id="dropzone" class="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center cursor-pointer transition">
+                <p class="font-medium">Drag & drop PDF/DOCX files here</p>
+                <p class="text-sm text-slate-500 mt-1">or click to browse</p>
+                <input id="fileInput" type="file" multiple accept=".pdf,.docx" class="hidden" />
+              </div>
+            </div>
+
+            <button id="runBtn" class="w-full bg-[#1F4E78] text-white px-4 py-2 rounded-lg font-medium hover:bg-[#163a5a] transition">
+              Run Recruitment Ranking
+            </button>
+          </div>
+        </section>
+
+        <section class="bg-white rounded-2xl shadow p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-xl font-semibold">Live Candidate Ranking</h2>
+            <div id="statusBadge" class="text-sm text-slate-500">Idle</div>
+          </div>
+
+          <div id="resultsPanel" class="overflow-x-auto">
+            <table class="min-w-full text-sm">
+              <thead>
+                <tr class="bg-slate-50 text-left">
+                  <th class="p-3 font-semibold">Rank</th>
+                  <th class="p-3 font-semibold">Candidate</th>
+                  <th class="p-3 font-semibold">Score</th>
+                  <th class="p-3 font-semibold">Email</th>
+                  <th class="p-3 font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="resultsBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div id="modal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
+      <div class="bg-white rounded-2xl w-full max-w-3xl p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="text-xl font-semibold">Candidate Profile</h3>
+          <button id="closeModal" class="text-slate-500 hover:text-slate-800">✕</button>
+        </div>
+        <div id="modalContent" class="space-y-5 text-sm text-slate-700"></div>
+      </div>
+    </div>
+
+    <script>
+      const dropzone = document.getElementById('dropzone');
+      const fileInput = document.getElementById('fileInput');
+      const resultsBody = document.getElementById('resultsBody');
+      const modal = document.getElementById('modal');
+      const modalContent = document.getElementById('modalContent');
+      const statusBadge = document.getElementById('statusBadge');
+      const runBtn = document.getElementById('runBtn');
+      const exportBtn = document.getElementById('exportBtn');
+      let selectedFiles = [];
+      let rankedCandidates = [];
+      let activeCandidate = null;
+
+      ['dragenter', 'dragover'].forEach(eventName => {
+        dropzone.addEventListener(eventName, (e) => {
+          e.preventDefault();
+          dropzone.classList.add('drag-active');
+        });
+      });
+
+      ['dragleave', 'drop'].forEach(eventName => {
+        dropzone.addEventListener(eventName, (e) => {
+          e.preventDefault();
+          dropzone.classList.remove('drag-active');
+        });
+      });
+
+      dropzone.addEventListener('drop', (e) => {
+        selectedFiles = Array.from(e.dataTransfer.files || []);
+        dropzone.querySelector('p').textContent = `${selectedFiles.length} file(s) selected`;
+      });
+
+      dropzone.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', () => {
+        selectedFiles = Array.from(fileInput.files || []);
+        dropzone.querySelector('p').textContent = `${selectedFiles.length} file(s) selected`;
+      });
+
+      function scoreClass(score) {
+        if (score >= 75) return 'score-green';
+        if (score >= 50) return 'score-yellow';
+        return 'score-red';
+      }
+
+      function renderSkeleton(count = 3) {
+        resultsBody.innerHTML = Array.from({ length: count }, () => `
+          <tr>
+            <td class="p-3"><div class="skeleton h-5 rounded"></div></td>
+            <td class="p-3"><div class="skeleton h-5 rounded"></div></td>
+            <td class="p-3"><div class="skeleton h-5 rounded"></div></td>
+            <td class="p-3"><div class="skeleton h-5 rounded"></div></td>
+            <td class="p-3"><div class="skeleton h-5 rounded"></div></td>
+          </tr>
+        `).join('');
+      }
+
+      function getMissingSkills(candidate) {
+        if (Array.isArray(candidate?.explanation?.skill_gaps)) return candidate.explanation.skill_gaps;
+        if (Array.isArray(candidate?.skill_gaps)) return candidate.skill_gaps;
+        if (Array.isArray(candidate?.missing_skills)) return candidate.missing_skills;
+        return [];
+      }
+
+      function updateSummaryAnalytics(candidates, data = {}) {
+        const totalResumes = candidates.length;
+        const eligibleCount = candidates.filter(candidate => Number(candidate.score || 0) > 50).length;
+        const topCandidateScore = candidates.length
+          ? Math.max(...candidates.map(candidate => Number(candidate.score || 0)))
+          : 0;
+        const shortlistedCount = Number(data.eligible_candidates || eligibleCount || 0);
+
+        document.getElementById('kpiTotalResumes').textContent = totalResumes;
+        document.getElementById('kpiEligibleCandidates').textContent = eligibleCount;
+        document.getElementById('kpiTopCandidateScore').textContent = `${topCandidateScore.toFixed(1)}%`;
+        document.getElementById('kpiShortlistedCount').textContent = shortlistedCount;
+
+        const skillCounts = {};
+        candidates.forEach(candidate => {
+          getMissingSkills(candidate).forEach(skill => {
+            const normalized = String(skill || '').trim().toLowerCase();
+            if (!normalized) return;
+            skillCounts[normalized] = (skillCounts[normalized] || 0) + 1;
+          });
+        });
+
+        const skillEntries = Object.entries(skillCounts).sort((a, b) => b[1] - a[1]);
+        const topSkills = skillEntries.slice(0, 5);
+        const barsContainer = document.getElementById('missingSkillsBars');
+        const summaryText = document.getElementById('skillsSummaryText');
+
+        if (!topSkills.length) {
+          barsContainer.innerHTML = '<p class="text-sm text-slate-500">No missing skill patterns available yet.</p>';
+          summaryText.textContent = 'No data yet';
+          return;
+        }
+
+        const maxCount = Math.max(...topSkills.map(([, count]) => count));
+        barsContainer.innerHTML = topSkills.map(([skill, count]) => `
+          <div>
+            <div class="flex items-center justify-between text-sm text-slate-600 mb-1">
+              <span class="font-medium capitalize">${skill}</span>
+              <span>${count} applicant${count > 1 ? 's' : ''}</span>
+            </div>
+            <div class="h-2 rounded-full bg-slate-200">
+              <div class="h-2 rounded-full bg-[#1F4E78]" style="width: ${(count / maxCount) * 100}%;"></div>
+            </div>
+          </div>
+        `).join('');
+        summaryText.textContent = `${topSkills[0][0]} is most common`;
+      }
+
+      function renderResults(candidates, data = {}) {
+        rankedCandidates = candidates;
+        if (!candidates.length) {
+          resultsBody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-500">No candidates available.</td></tr>';
+          updateSummaryAnalytics([], data);
+          return;
+        }
+
+        updateSummaryAnalytics(candidates, data);
+
+        resultsBody.innerHTML = candidates.map((candidate, index) => `
+          <tr class="border-t hover:bg-slate-50 cursor-pointer" data-index="${index}">
+            <td class="p-3">${candidate.rank || '-'}</td>
+            <td class="p-3">${candidate.candidate_name || 'Unknown'}</td>
+            <td class="p-3"><span class="score-badge ${scoreClass(candidate.score || 0)}">${Number(candidate.score || 0).toFixed(1)}%</span></td>
+            <td class="p-3">${candidate.email || ''}</td>
+            <td class="p-3">
+              <span class="text-[#1F4E78] font-medium">Open</span>
+            </td>
+          </tr>
+        `).join('');
+      }
+
+      document.addEventListener('click', (event) => {
+        const row = event.target.closest('tr[data-index]');
+        if (!row) return;
+        const index = Number(row.dataset.index);
+        const candidate = rankedCandidates[index];
+        if (!candidate) return;
+        activeCandidate = candidate;
+        const explanation = candidate.explanation || {};
+        const skills = Array.isArray(candidate.skills) ? candidate.skills : [];
+        const contactEmail = candidate.email || 'Not provided';
+        const contactPhone = candidate.phone || 'Not provided';
+        const linkedIn = candidate.linkedin || '';
+        const github = candidate.github || '';
+        modalContent.innerHTML = `
+          <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
+            <div>
+              <h4 class="text-lg font-semibold text-slate-900">${candidate.candidate_name || 'Unknown Candidate'}</h4>
+              <p class="text-slate-500">Rank ${candidate.rank || '-'} • Overall Fit Score <span class="score-badge ${scoreClass(candidate.score || 0)}">${Number(candidate.score || 0).toFixed(1)}%</span></p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button id="scheduleBtn" class="bg-[#1F4E78] text-white px-4 py-2 rounded-lg font-medium hover:bg-[#163a5a] transition">Schedule Interview</button>
+              <button id="voiceCallBtn" class="bg-emerald-700 text-white px-4 py-2 rounded-lg font-medium hover:bg-emerald-800 transition">Trigger Voice Call</button>
+            </div>
+          </div>
+          <div class="rounded-xl bg-slate-50 p-4">
+            <h5 class="font-semibold mb-2">Executive Summary</h5>
+            <p>${explanation.executive_summary || 'No summary available.'}</p>
+          </div>
+          <div>
+            <h5 class="font-semibold mb-2">Key Strengths</h5>
+            <div class="flex flex-wrap gap-2">${(explanation.key_strengths || []).map(item => `<span class="px-3 py-1 rounded-full pill-green text-sm">${item}</span>`).join('')}</div>
+          </div>
+          <div>
+            <h5 class="font-semibold mb-2">Missing / Weak Skills</h5>
+            <div class="flex flex-wrap gap-2">${(explanation.skill_gaps || []).map(item => `<span class="px-3 py-1 rounded-full pill-yellow text-sm">${item}</span>`).join('') || '<span class="px-3 py-1 rounded-full pill-green text-sm">No obvious gaps</span>'}</div>
+          </div>
+          <div>
+            <h5 class="font-semibold mb-2">Technical Interview Questions</h5>
+            <ul class="list-disc ml-5 space-y-1">${(explanation.interview_questions || []).map(item => `<li>${item}</li>`).join('')}</ul>
+          </div>
+          <div class="grid md:grid-cols-2 gap-4 rounded-xl border p-4">
+            <div>
+              <h5 class="font-semibold mb-2">Contact Details</h5>
+              <p><strong>Email:</strong> ${contactEmail}</p>
+              <p><strong>Phone:</strong> ${contactPhone}</p>
+            </div>
+            <div>
+              <h5 class="font-semibold mb-2">Profiles</h5>
+              <p>${linkedIn ? `<a class="text-[#1F4E78] underline" href="${linkedIn}" target="_blank">LinkedIn</a>` : 'LinkedIn not provided'}</p>
+              <p>${github ? `<a class="text-[#1F4E78] underline" href="${github}" target="_blank">GitHub</a>` : 'GitHub not provided'}</p>
+            </div>
+          </div>
+          <div class="rounded-xl border p-4 bg-slate-50">
+            <h5 class="font-semibold mb-2">Interview Scheduling</h5>
+            <form id="scheduleForm" class="space-y-3">
+              <input id="scheduleEmail" class="w-full border rounded-lg px-3 py-2" value="${contactEmail}" />
+              <input id="scheduleDate" type="date" class="w-full border rounded-lg px-3 py-2" />
+              <input id="scheduleTime" class="w-full border rounded-lg px-3 py-2" placeholder="e.g. 10:30 AM" />
+              <input id="meetingLink" class="w-full border rounded-lg px-3 py-2" value="https://meet.google.com" />
+              <textarea id="scheduleNotes" class="w-full border rounded-lg px-3 py-2" rows="3" placeholder="Add interview notes..."></textarea>
+              <button type="submit" class="bg-[#1F4E78] text-white px-4 py-2 rounded-lg font-medium hover:bg-[#163a5a] transition">Send Invitation</button>
+            </form>
+          </div>
+        `;
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        document.getElementById('scheduleForm')?.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          const email = document.getElementById('scheduleEmail').value;
+          const date = document.getElementById('scheduleDate').value;
+          const time = document.getElementById('scheduleTime')?.value || 'TBD';
+          const meetingLink = document.getElementById('meetingLink')?.value || 'https://meet.google.com';
+          const jobTitle = document.getElementById('jobTitle').value || 'the role';
+
+          try {
+            const response = await fetch('/api/schedule-interviews', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                candidate_emails: [email],
+                interview_date: date || 'To be confirmed',
+                interview_time: time,
+                meeting_link: meetingLink,
+                job_title: jobTitle
+              })
+            });
+            if (response.ok) {
+              alert(`Interview invitation sent to ${email}.`);
+            } else {
+              alert('Unable to send the interview invitation.');
+            }
+          } catch (error) {
+            alert('Unable to send the interview invitation.');
+          }
+        });
+
+        document.getElementById('voiceCallBtn')?.addEventListener('click', async () => {
+          const phoneNumber = activeCandidate?.phone;
+          const candidateName = activeCandidate?.candidate_name || 'Candidate';
+          const jobTitle = document.getElementById('jobTitle').value || 'the role';
+          const interviewDate = document.getElementById('scheduleDate').value || 'to be confirmed';
+
+          if (!phoneNumber) {
+            alert('No phone number is available for this candidate.');
+            return;
+          }
+
+          try {
+            const response = await fetch('/api/trigger-voice-call', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                phone_number: phoneNumber,
+                candidate_name: candidateName,
+                job_title: jobTitle,
+                interview_date: interviewDate
+              })
+            });
+            const payload = await response.json();
+            if (response.ok) {
+              alert(`Voice notification triggered for ${candidateName}.`);
+            } else {
+              alert(payload.detail || 'Unable to trigger the voice call.');
+            }
+          } catch (error) {
+            alert('Unable to trigger the voice call.');
+          }
+        });
+      });
+
+      document.getElementById('closeModal').addEventListener('click', () => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      });
+
+      runBtn.addEventListener('click', async () => {
+        statusBadge.textContent = 'Processing...';
+        runBtn.disabled = true;
+        runBtn.innerHTML = '<span class="inline-block animate-spin mr-2">⟳</span>Processing...';
+        renderSkeleton();
+
+        try {
+          if (selectedFiles.length) {
+            const uploadForm = new FormData();
+            selectedFiles.forEach(file => uploadForm.append('files', file));
+            await fetch('/api/upload-resumes', {
+              method: 'POST',
+              body: uploadForm
+            });
+          }
+
+          const payload = {
+            job_role: document.getElementById('jobTitle').value,
+            required_skills: document.getElementById('requiredSkills').value.split(',').map(item => item.trim()).filter(Boolean),
+            minimum_cgpa: Number(document.getElementById('minCgpa').value || 0),
+            education: 'Bachelor',
+            location: document.getElementById('location').value,
+            experience: 'Software Engineer'
+          };
+
+          const response = await fetch('/api/recruit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await response.json();
+          renderResults(data.ranked_candidates || [], data);
+          statusBadge.textContent = `${data.eligible_candidates || 0} shortlisted`;
+        } catch (error) {
+          statusBadge.textContent = 'Error';
+          resultsBody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-red-600">Failed to process recruitment.</td></tr>';
+        } finally {
+          runBtn.disabled = false;
+          runBtn.innerHTML = 'Run Recruitment Ranking';
+        }
+      });
+
+      exportBtn.addEventListener('click', async () => {
+        exportBtn.disabled = true;
+        exportBtn.textContent = 'Preparing...';
+        try {
+          const response = await fetch('/api/export-excel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(rankedCandidates)
+          });
+          const blob = await response.blob();
+          const url = window.URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = 'recruitment_results.xlsx';
+          link.click();
+          window.URL.revokeObjectURL(url);
+        } catch (error) {
+          alert('Failed to download Excel report.');
+        } finally {
+          exportBtn.disabled = false;
+          exportBtn.textContent = 'Download Excel Report';
+        }
+      });
+    </script>
+  </body>
+</html>

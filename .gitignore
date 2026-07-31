@@ -1,0 +1,27 @@
+.env
+.env.*
+!.env.example
+
+__pycache__/
+*.pyc
+
+node_modules/
+.next/
+
+venv/
+.venv/
+
+.vscode/
+.idea/
+
+*.log
+# Resume files
+backend/resumes/uploads/
+backend/tests/mock-resumes-*/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Environment
+.env
