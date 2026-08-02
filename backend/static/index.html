@@ -1,473 +1,1897 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Recruitment Dashboard</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <style>
-      .drag-active { border-color: #1f4e78; background-color: #f8fafc; }
-      .score-badge { border-radius: 9999px; padding: 0.25rem 0.6rem; font-weight: 600; }
-      .score-green { background: #dcfce7; color: #166534; }
-      .score-yellow { background: #fef3c7; color: #92400e; }
-      .score-red { background: #fee2e2; color: #991b1b; }
-      .pill-green { background: #dcfce7; color: #166534; }
-      .pill-yellow { background: #fef3c7; color: #92400e; }
-      .pill-red { background: #fee2e2; color: #991b1b; }
-      .skeleton { background: linear-gradient(90deg, #e5e7eb 25%, #f3f4f6 50%, #e5e7eb 75%); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
-      @keyframes shimmer { to { background-position: -200% 0; } }
-    </style>
-  </head>
-  <body class="bg-slate-100 min-h-screen text-slate-800">
-    <div class="max-w-7xl mx-auto p-4 md:p-8">
-      <header class="mb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agentic HR AI - Recruitment Workspace</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            primary: '#1F4E78',
+            'primary-dark': '#163a5a',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    @keyframes slideInRight {
+      from { transform: translateX(100%); opacity: 0; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    @keyframes slideOutRight {
+      from { transform: translateX(0); opacity: 1; }
+      to { transform: translateX(100%); opacity: 0; }
+    }
+    @keyframes pulse-glow {
+      0%, 100% { box-shadow: 0 0 5px rgba(31, 78, 120, 0.3); }
+      50% { box-shadow: 0 0 20px rgba(31, 78, 120, 0.6); }
+    }
+    @keyframes shimmer {
+      to { background-position: -200% 0; }
+    }
+    @keyframes pulse-mic {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.05); }
+    }
+
+    .drag-active { border-color: #1f4e78; background-color: #f0f7ff; }
+    .score-badge { border-radius: 9999px; padding: 0.25rem 0.6rem; font-weight: 600; font-size: 0.875rem; }
+    .score-green { background: #dcfce7; color: #166534; }
+    .score-yellow { background: #fef3c7; color: #92400e; }
+    .score-red { background: #fee2e2; color: #991b1b; }
+    .pill-green { background: #dcfce7; color: #166534; }
+    .pill-yellow { background: #fef3c7; color: #92400e; }
+    .pill-red { background: #fee2e2; color: #991b1b; }
+    .skeleton { background: linear-gradient(90deg, #e5e7eb 25%, #f3f4f6 50%, #e5e7eb 75%); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
+
+    .toast-container {
+      position: fixed;
+      top: 1rem;
+      right: 1rem;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+    .toast {
+      min-width: 300px;
+      padding: 1rem 1.25rem;
+      border-radius: 0.75rem;
+      background: white;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.15);
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      animation: slideInRight 0.3s ease-out;
+      border-left: 4px solid;
+    }
+    .toast.toast-success { border-left-color: #16a34a; }
+    .toast.toast-warning { border-left-color: #ca8a04; }
+    .toast.toast-error { border-left-color: #dc2626; }
+    .toast.toast-info { border-left-color: #1F4E78; }
+    .toast.removing { animation: slideOutRight 0.3s ease-in forwards; }
+
+    .workflow-step {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.5rem 0.75rem;
+      border-radius: 0.5rem;
+      background: #f1f5f9;
+      transition: all 0.3s ease;
+    }
+    .workflow-step.active {
+      background: #dbeafe;
+      border: 1px solid #1F4E78;
+    }
+    .workflow-step.completed {
+      background: #dcfce7;
+      border: 1px solid #16a34a;
+    }
+    .workflow-step .step-icon {
+      width: 2rem;
+      height: 2rem;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .workflow-step.active .step-icon {
+      background: #1F4E78;
+      color: white;
+      animation: pulse-glow 1.5s infinite;
+    }
+    .workflow-step.completed .step-icon {
+      background: #16a34a;
+      color: white;
+    }
+
+    .modal-overlay {
+      transition: opacity 0.3s ease;
+    }
+    .modal-content {
+      transition: transform 0.3s ease;
+    }
+
+    /* Toggle Switch */
+    .toggle-switch {
+      position: relative;
+      width: 52px;
+      height: 28px;
+    }
+    .toggle-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .toggle-slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background-color: #cbd5e1;
+      transition: 0.4s;
+      border-radius: 28px;
+    }
+    .toggle-slider:before {
+      position: absolute;
+      content: "";
+      height: 20px;
+      width: 20px;
+      left: 4px;
+      bottom: 4px;
+      background-color: white;
+      transition: 0.4s;
+      border-radius: 50%;
+    }
+    input:checked + .toggle-slider {
+      background-color: #1F4E78;
+    }
+    input:checked + .toggle-slider:before {
+      transform: translateX(24px);
+    }
+
+    /* Voice Assistant Button */
+    .voice-assistant-btn {
+      position: fixed;
+      bottom: 2rem;
+      right: 2rem;
+      width: 60px;
+      height: 60px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #1F4E78, #2d6cb5);
+      color: white;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 4px 15px rgba(31, 78, 120, 0.4);
+      transition: all 0.3s ease;
+      z-index: 100;
+    }
+    .voice-assistant-btn:hover {
+      transform: scale(1.1);
+      box-shadow: 0 6px 20px rgba(31, 78, 120, 0.6);
+    }
+    .voice-assistant-btn.listening {
+      animation: pulse-mic 1s infinite;
+      background: linear-gradient(135deg, #dc2626, #f87171);
+    }
+
+    /* Anonymized mode styles */
+    .anonymized .candidate-name,
+    .anonymized .candidate-avatar,
+    .anonymized .candidate-email,
+    .anonymized .candidate-phone,
+    .anonymized .university-name {
+      filter: blur(4px);
+      user-select: none;
+    }
+    .anonymized .candidate-name::after {
+      content: '[REDACTED]';
+      position: absolute;
+      filter: none;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 min-h-screen text-slate-800 font-sans" id="appBody">
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <!-- Header -->
+  <header class="bg-white shadow-sm border-b border-slate-200 sticky top-0 z-40">
+    <div class="max-w-[1600px] mx-auto px-4 md:px-6 py-4 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-primary flex items-center justify-center">
+          <i class="fas fa-robot text-white text-lg"></i>
+        </div>
         <div>
-          <h1 class="text-3xl font-semibold text-slate-900">Recruitment Dashboard</h1>
-          <p class="text-slate-600">Review resumes, rank candidates, and export a report.</p>
+          <h1 class="text-xl font-bold text-slate-900">Agentic HR AI</h1>
+          <p class="text-xs text-slate-500">Intelligent Recruitment Workspace</p>
         </div>
-        <button id="exportBtn" class="bg-[#1F4E78] text-white px-4 py-2 rounded-lg font-medium hover:bg-[#163a5a] transition disabled:opacity-60">
-          Download Excel Report
+      </div>
+      <div class="flex items-center gap-4">
+        <!-- Anonymized Mode Toggle -->
+        <div class="flex items-center gap-2">
+          <span class="text-sm text-slate-600 hidden md:inline">
+            <i class="fas fa-eye-slash mr-1"></i>Anonymized Mode
+          </span>
+          <label class="toggle-switch">
+            <input type="checkbox" id="anonymizedToggle" onchange="toggleAnonymizedMode()">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <span id="headerStatus" class="text-sm text-slate-500 hidden md:inline">
+          <i class="fas fa-circle text-green-500 text-xs mr-1"></i>System Ready
+        </span>
+        <button id="exportBtn" class="bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-primary-dark transition flex items-center gap-2 text-sm">
+          <i class="fas fa-file-excel"></i>
+          <span class="hidden sm:inline">Export Excel</span>
         </button>
-      </header>
+      </div>
+    </div>
+  </header>
 
-      <section class="bg-white rounded-2xl shadow p-6 mb-6">
-        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <div class="rounded-xl border border-slate-200 p-4">
-            <p class="text-sm text-slate-500">Total Resumes Scanned</p>
-            <p id="kpiTotalResumes" class="mt-2 text-3xl font-semibold text-slate-900">0</p>
-          </div>
-          <div class="rounded-xl border border-slate-200 p-4">
-            <p class="text-sm text-slate-500">Eligible Candidates (&gt; 50% score)</p>
-            <p id="kpiEligibleCandidates" class="mt-2 text-3xl font-semibold text-slate-900">0</p>
-          </div>
-          <div class="rounded-xl border border-slate-200 p-4">
-            <p class="text-sm text-slate-500">Top Candidate Score (%)</p>
-            <p id="kpiTopCandidateScore" class="mt-2 text-3xl font-semibold text-slate-900">0%</p>
-          </div>
-          <div class="rounded-xl border border-slate-200 p-4">
-            <p class="text-sm text-slate-500">Shortlisted Count</p>
-            <p id="kpiShortlistedCount" class="mt-2 text-3xl font-semibold text-slate-900">0</p>
-          </div>
-        </div>
-
-        <div class="mt-6 rounded-xl border border-slate-200 p-4">
-          <div class="flex items-center justify-between gap-3">
-            <h3 class="text-lg font-semibold text-slate-900">Most Common Missing Skills Across All Applicants</h3>
-            <span id="skillsSummaryText" class="text-sm text-slate-500">No data yet</span>
-          </div>
-          <div id="missingSkillsBars" class="mt-4 space-y-3"></div>
-        </div>
-      </section>
-
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <section class="bg-white rounded-2xl shadow p-6">
-          <h2 class="text-xl font-semibold mb-4">Job & Resume Setup</h2>
-
+  <!-- Main Content -->
+  <main class="max-w-[1600px] mx-auto p-4 md:p-6">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      
+      <!-- LEFT CONTROL PANEL -->
+      <div class="lg:col-span-4 xl:col-span-3 space-y-5">
+        
+        <!-- Job Configuration Card -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <h2 class="text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2">
+            <i class="fas fa-briefcase text-primary"></i>
+            Job Configuration
+          </h2>
+          
           <div class="space-y-4">
             <div>
-              <label class="block text-sm font-medium mb-1">Job Title</label>
-              <input id="jobTitle" class="w-full border rounded-lg px-3 py-2" placeholder="Software Engineer" />
+              <label class="block text-sm font-medium text-slate-700 mb-1">Job Title</label>
+              <input id="jobTitle" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition" placeholder="e.g. Software Engineer" />
             </div>
 
             <div>
-              <label class="block text-sm font-medium mb-1">Required Skills</label>
-              <input id="requiredSkills" class="w-full border rounded-lg px-3 py-2" placeholder="python, sql, fastapi" />
+              <label class="block text-sm font-medium text-slate-700 mb-1">Required Skills</label>
+              <input id="requiredSkills" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition" placeholder="python, sql, fastapi, react" />
+              <p class="text-xs text-slate-500 mt-1">Separate skills with commas</p>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label class="block text-sm font-medium mb-1">Minimum CGPA</label>
-                <input id="minCgpa" type="number" step="0.1" class="w-full border rounded-lg px-3 py-2" value="6" />
-              </div>
-              <div>
-                <label class="block text-sm font-medium mb-1">Location</label>
-                <input id="location" class="w-full border rounded-lg px-3 py-2" placeholder="Bangalore" />
+            <div>
+              <label class="block text-sm font-medium text-slate-700 mb-2">
+                Minimum CGPA: <span id="cgpaValue" class="text-primary font-bold">6.0</span>
+              </label>
+              <input id="minCgpa" type="range" min="0" max="10" step="0.1" value="6" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-primary" />
+              <div class="flex justify-between text-xs text-slate-400 mt-1">
+                <span>0.0</span>
+                <span>5.0</span>
+                <span>10.0</span>
               </div>
             </div>
 
             <div>
-              <label class="block text-sm font-medium mb-1">Resume Uploads</label>
-              <div id="dropzone" class="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center cursor-pointer transition">
-                <p class="font-medium">Drag & drop PDF/DOCX files here</p>
-                <p class="text-sm text-slate-500 mt-1">or click to browse</p>
-                <input id="fileInput" type="file" multiple accept=".pdf,.docx" class="hidden" />
+              <label class="block text-sm font-medium text-slate-700 mb-1">Target Location</label>
+              <div class="relative">
+                <i class="fas fa-map-marker-alt text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                <input id="location" type="text" class="w-full border border-slate-300 rounded-lg pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition" placeholder="e.g. Bangalore, India" />
               </div>
             </div>
 
-            <button id="runBtn" class="w-full bg-[#1F4E78] text-white px-4 py-2 rounded-lg font-medium hover:bg-[#163a5a] transition">
-              Run Recruitment Ranking
-            </button>
+            <div>
+              <label class="block text-sm font-medium text-slate-700 mb-1">Experience Level</label>
+              <select id="experience" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition bg-white">
+                <option value="Fresher">Fresher (0-1 years)</option>
+                <option value="Junior">Junior (1-3 years)</option>
+                <option value="Mid" selected>Mid-Level (3-5 years)</option>
+                <option value="Senior">Senior (5-8 years)</option>
+                <option value="Lead">Lead (8+ years)</option>
+              </select>
+            </div>
           </div>
         </section>
 
-        <section class="bg-white rounded-2xl shadow p-6">
-          <div class="flex items-center justify-between mb-4">
-            <h2 class="text-xl font-semibold">Live Candidate Ranking</h2>
-            <div id="statusBadge" class="text-sm text-slate-500">Idle</div>
+        <!-- Resume Upload Card -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <h2 class="text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2">
+            <i class="fas fa-file-pdf text-primary"></i>
+            Resume Upload
+          </h2>
+          
+          <div id="dropzone" class="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center cursor-pointer transition-all duration-200 hover:border-primary/50">
+            <div class="flex flex-col items-center">
+              <div class="w-14 h-14 rounded-full bg-slate-100 flex items-center justify-center mb-3">
+                <i class="fas fa-cloud-upload-alt text-2xl text-slate-400"></i>
+              </div>
+              <p class="font-medium text-slate-700">Drag & drop PDF/DOCX files</p>
+              <p class="text-sm text-slate-500 mt-1">or click to browse</p>
+              <p id="fileCounter" class="text-xs text-primary mt-3 font-medium hidden">
+                <i class="fas fa-check-circle mr-1"></i><span>0</span> files selected
+              </p>
+            </div>
+            <input id="fileInput" type="file" multiple accept=".pdf,.docx,.doc" class="hidden" />
           </div>
 
-          <div id="resultsPanel" class="overflow-x-auto">
+          <div id="fileList" class="mt-3 space-y-2 max-h-40 overflow-y-auto"></div>
+
+          <button id="analyzeBtn" class="w-full mt-4 bg-primary text-white px-4 py-3 rounded-xl font-semibold hover:bg-primary-dark transition flex items-center justify-center gap-2 text-sm disabled:opacity-60 disabled:cursor-not-allowed">
+            <i class="fas fa-rocket"></i>
+            <span>Analyze Resumes with AI Agents</span>
+          </button>
+        </section>
+      </div>
+
+      <!-- RIGHT WORKSPACE PANEL -->
+      <div class="lg:col-span-8 xl:col-span-9 space-y-5">
+        
+        <!-- Workflow Tracker -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <h2 class="text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2">
+            <i class="fas fa-stream text-primary"></i>
+            Real-time Workflow Tracker
+          </h2>
+          <div id="workflowTracker" class="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div class="workflow-step" id="step-parsing">
+              <div class="step-icon"><i class="fas fa-file-alt"></i></div>
+              <div>
+                <p class="text-xs text-slate-500">Step 1</p>
+                <p class="text-sm font-medium">Parsing PDFs</p>
+              </div>
+            </div>
+            <div class="workflow-step" id="step-matching">
+              <div class="step-icon"><i class="fas fa-search"></i></div>
+              <div>
+                <p class="text-xs text-slate-500">Step 2</p>
+                <p class="text-sm font-medium">Match Engine</p>
+              </div>
+            </div>
+            <div class="workflow-step" id="step-ranking">
+              <div class="step-icon"><i class="fas fa-sort-amount-down"></i></div>
+              <div>
+                <p class="text-xs text-slate-500">Step 3</p>
+                <p class="text-sm font-medium">Ranking</p>
+              </div>
+            </div>
+            <div class="workflow-step" id="step-explainer">
+              <div class="step-icon"><i class="fas fa-brain"></i></div>
+              <div>
+                <p class="text-xs text-slate-500">Step 4</p>
+                <p class="text-sm font-medium">LLM Explainer</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- KPI Cards -->
+        <section class="grid grid-cols-2 xl:grid-cols-4 gap-4">
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <p class="text-xs text-slate-500 uppercase tracking-wide">Total Scanned</p>
+                <p id="kpiTotalResumes" class="mt-1 text-3xl font-bold text-slate-900">0</p>
+              </div>
+              <div class="w-12 h-12 rounded-xl bg-blue-50 flex items-center justify-center">
+                <i class="fas fa-files text-primary text-xl"></i>
+              </div>
+            </div>
+          </div>
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <p class="text-xs text-slate-500 uppercase tracking-wide">Eligible (>50%)</p>
+                <p id="kpiEligibleCandidates" class="mt-1 text-3xl font-bold text-slate-900">0</p>
+              </div>
+              <div class="w-12 h-12 rounded-xl bg-green-50 flex items-center justify-center">
+                <i class="fas fa-user-check text-green-600 text-xl"></i>
+              </div>
+            </div>
+          </div>
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <p class="text-xs text-slate-500 uppercase tracking-wide">Top Score</p>
+                <p id="kpiTopCandidateScore" class="mt-1 text-3xl font-bold text-slate-900">0%</p>
+              </div>
+              <div class="w-12 h-12 rounded-xl bg-yellow-50 flex items-center justify-center">
+                <i class="fas fa-trophy text-yellow-600 text-xl"></i>
+              </div>
+            </div>
+          </div>
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <p class="text-xs text-slate-500 uppercase tracking-wide">Shortlisted</p>
+                <p id="kpiShortlistedCount" class="mt-1 text-3xl font-bold text-slate-900">0</p>
+              </div>
+              <div class="w-12 h-12 rounded-xl bg-purple-50 flex items-center justify-center">
+                <i class="fas fa-clipboard-list text-purple-600 text-xl"></i>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Missing Skills Chart -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-semibold text-slate-900 flex items-center gap-2">
+              <i class="fas fa-chart-bar text-primary"></i>
+              Skill Gap Analysis
+            </h2>
+            <span id="skillsSummaryText" class="text-sm text-slate-500">No data yet</span>
+          </div>
+          <div id="missingSkillsBars" class="space-y-3">
+            <div class="text-sm text-slate-500 text-center py-8">
+              <i class="fas fa-chart-area text-3xl text-slate-300 mb-2"></i>
+              <p>Run analysis to see skill gap patterns</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Candidate Leaderboard -->
+        <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-semibold text-slate-900 flex items-center gap-2">
+              <i class="fas fa-users text-primary"></i>
+              Candidate Leaderboard
+            </h2>
+            <div class="flex items-center gap-2">
+              <span id="leaderboardStatus" class="text-sm text-slate-500">
+                <i class="fas fa-circle text-slate-300 text-xs mr-1"></i>Idle
+              </span>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto rounded-xl border border-slate-200">
             <table class="min-w-full text-sm">
-              <thead>
-                <tr class="bg-slate-50 text-left">
-                  <th class="p-3 font-semibold">Rank</th>
-                  <th class="p-3 font-semibold">Candidate</th>
-                  <th class="p-3 font-semibold">Score</th>
-                  <th class="p-3 font-semibold">Email</th>
-                  <th class="p-3 font-semibold">Actions</th>
+              <thead class="bg-slate-50">
+                <tr>
+                  <th class="p-3 text-left font-semibold text-slate-700">Rank</th>
+                  <th class="p-3 text-left font-semibold text-slate-700">Candidate</th>
+                  <th class="p-3 text-left font-semibold text-slate-700">Score</th>
+                  <th class="p-3 text-left font-semibold text-slate-700">Contact</th>
+                  <th class="p-3 text-center font-semibold text-slate-700">Actions</th>
                 </tr>
               </thead>
-              <tbody id="resultsBody"></tbody>
+              <tbody id="resultsBody" class="divide-y divide-slate-100">
+                <tr>
+                  <td colspan="5" class="p-8 text-center text-slate-500">
+                    <i class="fas fa-inbox text-3xl text-slate-300 mb-2"></i>
+                    <p>No candidates analyzed yet. Upload resumes and click "Analyze" to begin.</p>
+                  </td>
+                </tr>
+              </tbody>
             </table>
           </div>
         </section>
       </div>
     </div>
+  </main>
 
-    <div id="modal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
-      <div class="bg-white rounded-2xl w-full max-w-3xl p-6 shadow-xl max-h-[90vh] overflow-y-auto">
-        <div class="flex items-center justify-between mb-4">
-          <h3 class="text-xl font-semibold">Candidate Profile</h3>
-          <button id="closeModal" class="text-slate-500 hover:text-slate-800">✕</button>
+  <!-- Voice Assistant Floating Button -->
+  <div id="voiceAssistantBtn" class="voice-assistant-btn" onclick="toggleVoiceAssistant()" title="Voice Assistant">
+    <i class="fas fa-microphone text-xl"></i>
+  </div>
+
+  <!-- Voice Assistant Modal -->
+  <div id="voiceAssistantModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50 modal-overlay">
+    <div class="bg-white rounded-2xl w-full max-w-md shadow-2xl modal-content">
+      <div class="flex items-center justify-between p-5 border-b border-slate-200">
+        <h3 class="text-xl font-semibold text-slate-900 flex items-center gap-2">
+          <i class="fas fa-microphone text-primary"></i>
+          Voice Assistant
+        </h3>
+        <button onclick="closeVoiceAssistant()" class="w-10 h-10 rounded-full hover:bg-slate-100 flex items-center justify-center transition text-slate-500">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div class="text-center py-6">
+          <div id="voiceVisualizer" class="w-24 h-24 mx-auto rounded-full bg-primary/10 flex items-center justify-center mb-4">
+            <i class="fas fa-microphone text-3xl text-primary"></i>
+          </div>
+          <p id="voiceStatus" class="text-slate-600">Click the microphone to start</p>
         </div>
-        <div id="modalContent" class="space-y-5 text-sm text-slate-700"></div>
+        <button id="voiceRecordBtn" onclick="startVoiceRecording()" class="w-full bg-primary text-white px-4 py-3 rounded-xl font-semibold hover:bg-primary-dark transition flex items-center justify-center gap-2">
+          <i class="fas fa-microphone"></i>
+          <span>Start Recording</span>
+        </button>
+        <div id="voiceResult" class="hidden rounded-xl bg-slate-50 p-4">
+          <h4 class="font-semibold text-sm text-slate-600 mb-2">Command Recognized:</h4>
+          <p id="voiceTranscript" class="text-slate-800"></p>
+          <div id="voiceActions" class="mt-3 flex flex-wrap gap-2"></div>
+        </div>
       </div>
     </div>
+  </div>
 
-    <script>
-      const dropzone = document.getElementById('dropzone');
-      const fileInput = document.getElementById('fileInput');
-      const resultsBody = document.getElementById('resultsBody');
-      const modal = document.getElementById('modal');
-      const modalContent = document.getElementById('modalContent');
-      const statusBadge = document.getElementById('statusBadge');
-      const runBtn = document.getElementById('runBtn');
-      const exportBtn = document.getElementById('exportBtn');
-      let selectedFiles = [];
-      let rankedCandidates = [];
-      let activeCandidate = null;
+  <!-- Candidate Profile Modal -->
+  <div id="candidateModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50 modal-overlay">
+    <div class="bg-white rounded-2xl w-full max-w-4xl shadow-2xl max-h-[90vh] overflow-hidden flex flex-col modal-content">
+      <div class="flex items-center justify-between p-5 border-b border-slate-200">
+        <h3 class="text-xl font-semibold text-slate-900 flex items-center gap-2">
+          <i class="fas fa-user-circle text-primary"></i>
+          Candidate Profile
+        </h3>
+        <button id="closeModal" class="w-10 h-10 rounded-full hover:bg-slate-100 flex items-center justify-center transition text-slate-500">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <div id="modalBody" class="flex-1 overflow-y-auto p-5 space-y-5">
+      </div>
+    </div>
+  </div>
 
-      ['dragenter', 'dragover'].forEach(eventName => {
-        dropzone.addEventListener(eventName, (e) => {
-          e.preventDefault();
-          dropzone.classList.add('drag-active');
-        });
-      });
-
-      ['dragleave', 'drop'].forEach(eventName => {
-        dropzone.addEventListener(eventName, (e) => {
-          e.preventDefault();
-          dropzone.classList.remove('drag-active');
-        });
-      });
-
-      dropzone.addEventListener('drop', (e) => {
-        selectedFiles = Array.from(e.dataTransfer.files || []);
-        dropzone.querySelector('p').textContent = `${selectedFiles.length} file(s) selected`;
-      });
-
-      dropzone.addEventListener('click', () => fileInput.click());
-      fileInput.addEventListener('change', () => {
-        selectedFiles = Array.from(fileInput.files || []);
-        dropzone.querySelector('p').textContent = `${selectedFiles.length} file(s) selected`;
-      });
-
-      function scoreClass(score) {
-        if (score >= 75) return 'score-green';
-        if (score >= 50) return 'score-yellow';
-        return 'score-red';
-      }
-
-      function renderSkeleton(count = 3) {
-        resultsBody.innerHTML = Array.from({ length: count }, () => `
-          <tr>
-            <td class="p-3"><div class="skeleton h-5 rounded"></div></td>
-            <td class="p-3"><div class="skeleton h-5 rounded"></div></td>
-            <td class="p-3"><div class="skeleton h-5 rounded"></div></td>
-            <td class="p-3"><div class="skeleton h-5 rounded"></div></td>
-            <td class="p-3"><div class="skeleton h-5 rounded"></div></td>
-          </tr>
-        `).join('');
-      }
-
-      function getMissingSkills(candidate) {
-        if (Array.isArray(candidate?.explanation?.skill_gaps)) return candidate.explanation.skill_gaps;
-        if (Array.isArray(candidate?.skill_gaps)) return candidate.skill_gaps;
-        if (Array.isArray(candidate?.missing_skills)) return candidate.missing_skills;
-        return [];
-      }
-
-      function updateSummaryAnalytics(candidates, data = {}) {
-        const totalResumes = candidates.length;
-        const eligibleCount = candidates.filter(candidate => Number(candidate.score || 0) > 50).length;
-        const topCandidateScore = candidates.length
-          ? Math.max(...candidates.map(candidate => Number(candidate.score || 0)))
-          : 0;
-        const shortlistedCount = Number(data.eligible_candidates || eligibleCount || 0);
-
-        document.getElementById('kpiTotalResumes').textContent = totalResumes;
-        document.getElementById('kpiEligibleCandidates').textContent = eligibleCount;
-        document.getElementById('kpiTopCandidateScore').textContent = `${topCandidateScore.toFixed(1)}%`;
-        document.getElementById('kpiShortlistedCount').textContent = shortlistedCount;
-
-        const skillCounts = {};
-        candidates.forEach(candidate => {
-          getMissingSkills(candidate).forEach(skill => {
-            const normalized = String(skill || '').trim().toLowerCase();
-            if (!normalized) return;
-            skillCounts[normalized] = (skillCounts[normalized] || 0) + 1;
-          });
-        });
-
-        const skillEntries = Object.entries(skillCounts).sort((a, b) => b[1] - a[1]);
-        const topSkills = skillEntries.slice(0, 5);
-        const barsContainer = document.getElementById('missingSkillsBars');
-        const summaryText = document.getElementById('skillsSummaryText');
-
-        if (!topSkills.length) {
-          barsContainer.innerHTML = '<p class="text-sm text-slate-500">No missing skill patterns available yet.</p>';
-          summaryText.textContent = 'No data yet';
-          return;
-        }
-
-        const maxCount = Math.max(...topSkills.map(([, count]) => count));
-        barsContainer.innerHTML = topSkills.map(([skill, count]) => `
+  <!-- Interview Scheduling Modal -->
+  <div id="scheduleModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50 modal-overlay">
+    <div class="bg-white rounded-2xl w-full max-w-lg shadow-2xl modal-content">
+      <div class="flex items-center justify-between p-5 border-b border-slate-200">
+        <h3 class="text-xl font-semibold text-slate-900 flex items-center gap-2">
+          <i class="fas fa-calendar-check text-primary"></i>
+          Schedule Interview
+        </h3>
+        <button onclick="closeScheduleModal()" class="w-10 h-10 rounded-full hover:bg-slate-100 flex items-center justify-center transition text-slate-500">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Candidate Email</label>
+          <input id="scheduleEmail" type="email" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition" />
+        </div>
+        <div class="grid grid-cols-2 gap-4">
           <div>
-            <div class="flex items-center justify-between text-sm text-slate-600 mb-1">
-              <span class="font-medium capitalize">${skill}</span>
-              <span>${count} applicant${count > 1 ? 's' : ''}</span>
-            </div>
-            <div class="h-2 rounded-full bg-slate-200">
-              <div class="h-2 rounded-full bg-[#1F4E78]" style="width: ${(count / maxCount) * 100}%;"></div>
-            </div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Interview Date</label>
+            <input id="scheduleDate" type="date" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition" />
           </div>
-        `).join('');
-        summaryText.textContent = `${topSkills[0][0]} is most common`;
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Time</label>
+            <input id="scheduleTime" type="time" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Meeting URL</label>
+          <input id="scheduleMeetingLink" type="url" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition" value="https://meet.google.com/" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Duration</label>
+          <select id="scheduleDuration" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition bg-white">
+            <option value="30">30 minutes</option>
+            <option value="60" selected>60 minutes</option>
+            <option value="90">90 minutes</option>
+            <option value="120">120 minutes</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Notes (Optional)</label>
+          <textarea id="scheduleNotes" rows="3" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition" placeholder="Add any interview notes or instructions..."></textarea>
+        </div>
+        <button id="sendInviteBtn" class="w-full bg-primary text-white px-4 py-3 rounded-xl font-semibold hover:bg-primary-dark transition flex items-center justify-center gap-2">
+          <i class="fas fa-paper-plane"></i>
+          Send Interview Invitation
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Offer Letter Modal -->
+  <div id="offerModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50 modal-overlay">
+    <div class="bg-white rounded-2xl w-full max-w-lg shadow-2xl modal-content">
+      <div class="flex items-center justify-between p-5 border-b border-slate-200">
+        <h3 class="text-xl font-semibold text-slate-900 flex items-center gap-2">
+          <i class="fas fa-file-contract text-primary"></i>
+          Generate Offer Letter
+        </h3>
+        <button onclick="closeOfferModal()" class="w-10 h-10 rounded-full hover:bg-slate-100 flex items-center justify-center transition text-slate-500">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Candidate Name</label>
+          <input id="offerCandidateName" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Job Title</label>
+          <input id="offerJobTitle" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm" />
+        </div>
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Start Date</label>
+            <input id="offerStartDate" type="date" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">CTC</label>
+            <input id="offerCtc" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm" placeholder="e.g. 12 LPA" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Location</label>
+          <input id="offerLocation" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm" value="Bangalore" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Company Name</label>
+          <input id="offerCompanyName" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm" value="Acme Corp" />
+        </div>
+        <button onclick="generateOfferLetter()" class="w-full bg-primary text-white px-4 py-3 rounded-xl font-semibold hover:bg-primary-dark transition flex items-center justify-center gap-2">
+          <i class="fas fa-file-contract"></i>
+          Generate Offer Letter
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Document Verification Modal -->
+  <div id="verifyModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50 modal-overlay">
+    <div class="bg-white rounded-2xl w-full max-w-lg shadow-2xl modal-content">
+      <div class="flex items-center justify-between p-5 border-b border-slate-200">
+        <h3 class="text-xl font-semibold text-slate-900 flex items-center gap-2">
+          <i class="fas fa-search text-primary"></i>
+          Verify Document
+        </h3>
+        <button onclick="closeVerifyModal()" class="w-10 h-10 rounded-full hover:bg-slate-100 flex items-center justify-center transition text-slate-500">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Candidate Name</label>
+          <input id="verifyCandidateName" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Document Type</label>
+          <select id="verifyDocType" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-white">
+            <option value="id_proof">ID Proof</option>
+            <option value="degree_certificate">Degree Certificate</option>
+            <option value="experience_letter">Experience Letter</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Upload Document</label>
+          <div id="verifyDropzone" class="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center cursor-pointer transition hover:border-primary/50">
+            <i class="fas fa-cloud-upload-alt text-3xl text-slate-400 mb-2"></i>
+            <p class="font-medium text-slate-700">Click to upload or drag & drop</p>
+            <p class="text-sm text-slate-500">PDF, DOCX, TXT supported</p>
+            <input id="verifyFileInput" type="file" accept=".pdf,.docx,.txt" class="hidden" />
+          </div>
+          <p id="verifyFileName" class="text-sm text-primary mt-2 hidden"></p>
+        </div>
+        <button onclick="verifyDocument()" class="w-full bg-primary text-white px-4 py-3 rounded-xl font-semibold hover:bg-primary-dark transition flex items-center justify-center gap-2">
+          <i class="fas fa-search"></i>
+          Verify Document
+        </button>
+        <div id="verifyResult" class="hidden rounded-xl bg-slate-50 p-4">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ==================== STATE MANAGEMENT ====================
+    const state = {
+      selectedFiles: [],
+      rankedCandidates: [],
+      activeCandidate: null,
+      isProcessing: false,
+      workflowStep: 0,
+      anonymizedMode: false,
+      voiceRecording: false,
+      recognition: null,
+      e2eeSession: null
+    };
+
+    // ==================== DOM REFERENCES ====================
+    const elements = {
+      dropzone: document.getElementById('dropzone'),
+      fileInput: document.getElementById('fileInput'),
+      fileCounter: document.getElementById('fileCounter'),
+      fileList: document.getElementById('fileList'),
+      analyzeBtn: document.getElementById('analyzeBtn'),
+      exportBtn: document.getElementById('exportBtn'),
+      resultsBody: document.getElementById('resultsBody'),
+      candidateModal: document.getElementById('candidateModal'),
+      modalBody: document.getElementById('modalBody'),
+      scheduleModal: document.getElementById('scheduleModal'),
+      offerModal: document.getElementById('offerModal'),
+      verifyModal: document.getElementById('verifyModal'),
+      voiceAssistantModal: document.getElementById('voiceAssistantModal'),
+      toastContainer: document.getElementById('toastContainer'),
+      cgpaSlider: document.getElementById('minCgpa'),
+      cgpaValue: document.getElementById('cgpaValue'),
+      workflowSteps: {
+        parsing: document.getElementById('step-parsing'),
+        matching: document.getElementById('step-matching'),
+        ranking: document.getElementById('step-ranking'),
+        explainer: document.getElementById('step-explainer')
+      }
+    };
+
+    // ==================== E2EE CLIENT-SIDE ENCRYPTION ====================
+    state.e2eeSession = null;
+
+    async function fetchE2ESession() {
+      try {
+        const response = await fetch('/api/e2ee/session', { method: 'GET' });
+        if (!response.ok) {
+          showToast('E2EE session unavailable — proceeding with standard mode', 'warning');
+          return null;
+        }
+        const session = await response.json();
+        if (session.status === 'success' && session.session) {
+          state.e2eeSession = session.session;
+          showToast('Secure E2EE session established — PII will be anonymized before LLM', 'info');
+          return session.session;
+        }
+        return null;
+      } catch (error) {
+        console.error('E2EE session fetch failed:', error);
+        return null;
+      }
+    }
+
+    function hexToArrayBuffer(hex) {
+      const bytes = new Uint8Array(hex.length / 2);
+      for (let i = 0; i < hex.length; i += 2) {
+        bytes[i / 2] = parseInt(hex.substr(i, 2), 16);
+      }
+      return bytes.buffer;
+    }
+
+    function arrayBufferToBase64(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binary);
+    }
+
+    async function encryptPayloadAES(payload, sessionKey) {
+      if (!sessionKey || !window.crypto || !window.crypto.subtle) {
+        throw new Error('Web Crypto API or session key not available');
       }
 
-      function renderResults(candidates, data = {}) {
-        rankedCandidates = candidates;
-        if (!candidates.length) {
-          resultsBody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-500">No candidates available.</td></tr>';
-          updateSummaryAnalytics([], data);
-          return;
+      const keyBytes = hexToArrayBuffer(sessionKey);
+      const cryptoKey = await window.crypto.subtle.importKey(
+        'raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt']
+      );
+
+      const encoder = new TextEncoder();
+      const data = encoder.encode(JSON.stringify(payload));
+      const nonce = window.crypto.getRandomValues(new Uint8Array(12));
+
+      const encrypted = await window.crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv: nonce },
+        cryptoKey,
+        data
+      );
+
+      const combined = new Uint8Array(encrypted.byteLength + nonce.byteLength);
+      combined.set(nonce, 0);
+      combined.set(new Uint8Array(encrypted), nonce.byteLength);
+
+      return arrayBufferToBase64(combined);
+    }
+
+    async function encryptPayloadRSA(payload, publicKeyPem) {
+      if (!publicKeyPem || !window.crypto || !window.crypto.subtle) {
+        throw new Error('Web Crypto API or public key not available');
+      }
+
+      // Parse PEM public key — strip header/footer and base64 decode
+      const b64 = publicKeyPem.replace(/-----(BEGIN|END) PUBLIC KEY-----/g, '').replace(/\s+/g, '');
+      const derBytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+
+      try {
+        const cryptoKey = await window.crypto.subtle.importKey(
+          'spki', derBytes.buffer, { name: 'RSA-OAEP', hash: { name: 'SHA-256' } }, false, ['encrypt']
+        );
+
+        const encoder = new TextEncoder();
+        const data = encoder.encode(JSON.stringify(payload));
+        const encrypted = await window.crypto.subtle.encrypt(
+          { name: 'RSA-OAEP' }, cryptoKey, data
+        );
+        return arrayBufferToBase64(encrypted);
+      } catch (error) {
+        console.error('RSA encryption failed, falling back to AES:', error);
+        throw error;
+      }
+    }
+
+    async function cleanupE2EESession(sessionId) {
+      if (!sessionId) return;
+      try {
+        await fetch(`/api/e2ee/session/${sessionId}`, { method: 'DELETE' });
+      } catch (error) {
+        console.error('E2EE session cleanup failed:', error);
+      }
+    }
+
+    // ==================== TOAST NOTIFICATION SYSTEM ====================
+    function showToast(message, type = 'info', duration = 4000) {
+      const icons = {
+        success: 'fa-check-circle text-green-500',
+        warning: 'fa-exclamation-triangle text-yellow-500',
+        error: 'fa-times-circle text-red-500',
+        info: 'fa-info-circle text-primary'
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `toast toast-${type}`;
+      toast.innerHTML = `
+        <i class="fas ${icons[type]} text-lg"></i>
+        <div class="flex-1">
+          <p class="text-sm font-medium text-slate-800">${message}</p>
+        </div>
+        <button onclick="this.parentElement.remove()" class="text-slate-400 hover:text-slate-600">
+          <i class="fas fa-times"></i>
+        </button>
+      `;
+
+      elements.toastContainer.appendChild(toast);
+
+      setTimeout(() => {
+        toast.classList.add('removing');
+        setTimeout(() => toast.remove(), 300);
+      }, duration);
+    }
+
+    // ==================== ANONYMIZED MODE ====================
+    function toggleAnonymizedMode() {
+      state.anonymizedMode = document.getElementById('anonymizedToggle').checked;
+      const body = document.getElementById('appBody');
+      
+      if (state.anonymizedMode) {
+        body.classList.add('anonymized');
+        showToast('Anonymized mode enabled - PII is hidden', 'info');
+      } else {
+        body.classList.remove('anonymized');
+        showToast('Anonymized mode disabled', 'info');
+      }
+      
+      // Re-render results to apply masking
+      if (state.rankedCandidates.length > 0) {
+        renderResults(state.rankedCandidates);
+      }
+    }
+
+    function maskText(text, showLast4 = false) {
+      if (!state.anonymizedMode || !text) return text;
+      if (showLast4 && text.length > 4) {
+        return '*'.repeat(text.length - 4) + text.slice(-4);
+      }
+      return '[REDACTED]';
+    }
+
+    // ==================== FILE UPLOAD HANDLING ====================
+    ['dragenter', 'dragover'].forEach(eventName => {
+      elements.dropzone.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        elements.dropzone.classList.add('drag-active');
+      });
+    });
+
+    ['dragleave', 'drop'].forEach(eventName => {
+      elements.dropzone.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        elements.dropzone.classList.remove('drag-active');
+      });
+    });
+
+    elements.dropzone.addEventListener('drop', (e) => {
+      const files = Array.from(e.dataTransfer.files || []).filter(f => 
+        f.name.match(/\.(pdf|docx|doc)$/i)
+      );
+      addFiles(files);
+    });
+
+    elements.dropzone.addEventListener('click', () => elements.fileInput.click());
+
+    elements.fileInput.addEventListener('change', () => {
+      const files = Array.from(elements.fileInput.files || []);
+      addFiles(files);
+    });
+
+    function addFiles(files) {
+      state.selectedFiles = [...state.selectedFiles, ...files];
+      updateFileList();
+      showToast(`${files.length} file(s) added to upload queue`, 'success');
+    }
+
+    function removeFile(index) {
+      state.selectedFiles.splice(index, 1);
+      updateFileList();
+    }
+
+    function updateFileList() {
+      const count = state.selectedFiles.length;
+      
+      if (count > 0) {
+        elements.fileCounter.classList.remove('hidden');
+        elements.fileCounter.querySelector('span').textContent = count;
+      } else {
+        elements.fileCounter.classList.add('hidden');
+      }
+
+      elements.fileList.innerHTML = state.selectedFiles.map((file, index) => `
+        <div class="flex items-center justify-between bg-slate-50 rounded-lg px-3 py-2 text-sm">
+          <div class="flex items-center gap-2 truncate flex-1">
+            <i class="fas fa-file-pdf text-red-500"></i>
+            <span class="truncate">${file.name}</span>
+            <span class="text-slate-400 text-xs">(${(file.size / 1024).toFixed(1)} KB)</span>
+          </div>
+          <button onclick="removeFile(${index})" class="text-slate-400 hover:text-red-500 ml-2">
+            <i class="fas fa-times"></i>
+          </button>
+        </div>
+      `).join('');
+    }
+
+    // ==================== CGPA SLIDER ====================
+    elements.cgpaSlider.addEventListener('input', (e) => {
+      elements.cgpaValue.textContent = parseFloat(e.target.value).toFixed(1);
+    });
+
+    // ==================== WORKFLOW TRACKER ====================
+    function resetWorkflow() {
+      Object.values(elements.workflowSteps).forEach(step => {
+        step.classList.remove('active', 'completed');
+      });
+      state.workflowStep = 0;
+    }
+
+    function advanceWorkflow() {
+      const stepKeys = ['parsing', 'matching', 'ranking', 'explainer'];
+      
+      if (state.workflowStep > 0) {
+        const prevStep = elements.workflowSteps[stepKeys[state.workflowStep - 1]];
+        if (prevStep) {
+          prevStep.classList.remove('active');
+          prevStep.classList.add('completed');
+        }
+      }
+
+      if (state.workflowStep < stepKeys.length) {
+        const currentStep = elements.workflowSteps[stepKeys[state.workflowStep]];
+        if (currentStep) {
+          currentStep.classList.add('active');
+        }
+        state.workflowStep++;
+      }
+    }
+
+    function completeWorkflow() {
+      Object.values(elements.workflowSteps).forEach(step => {
+        step.classList.remove('active');
+        step.classList.add('completed');
+      });
+    }
+
+    // ==================== API CALLS ====================
+    async function uploadFiles() {
+      if (state.selectedFiles.length === 0) return;
+
+      const formData = new FormData();
+      state.selectedFiles.forEach(file => formData.append('files', file));
+
+      try {
+        const response = await fetch('/api/upload-resumes', {
+          method: 'POST',
+          body: formData
+        });
+        
+        if (!response.ok) throw new Error('Upload failed');
+        
+        const result = await response.json();
+        showToast(`Successfully uploaded ${state.selectedFiles.length} resumes`, 'success');
+        return result;
+      } catch (error) {
+        console.error('Upload error:', error);
+        showToast('Failed to upload resumes. Continuing with existing files.', 'warning');
+      }
+    }
+
+    async function runRecruitmentAnalysis() {
+      const jobTitle = document.getElementById('jobTitle').value.trim();
+      const requiredSkills = document.getElementById('requiredSkills').value
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+      const minCgpa = parseFloat(document.getElementById('minCgpa').value);
+      const location = document.getElementById('location').value.trim();
+      const experience = document.getElementById('experience').value;
+
+      if (!jobTitle) { showToast('Please enter a job title', 'error'); return; }
+      if (requiredSkills.length === 0) { showToast('Please enter at least one required skill', 'error'); return; }
+
+      state.isProcessing = true;
+      updateAnalyzeButton(true);
+      resetWorkflow();
+      renderSkeleton();
+
+      let sessionId = '';
+
+      try {
+        if (state.selectedFiles.length > 0) {
+          advanceWorkflow();
+          await uploadFiles();
         }
 
-        updateSummaryAnalytics(candidates, data);
+        advanceWorkflow();
 
-        resultsBody.innerHTML = candidates.map((candidate, index) => `
-          <tr class="border-t hover:bg-slate-50 cursor-pointer" data-index="${index}">
-            <td class="p-3">${candidate.rank || '-'}</td>
-            <td class="p-3">${candidate.candidate_name || 'Unknown'}</td>
-            <td class="p-3"><span class="score-badge ${scoreClass(candidate.score || 0)}">${Number(candidate.score || 0).toFixed(1)}%</span></td>
-            <td class="p-3">${candidate.email || ''}</td>
-            <td class="p-3">
-              <span class="text-[#1F4E78] font-medium">Open</span>
+        const payload = {
+          job_role: jobTitle,
+          required_skills: requiredSkills,
+          minimum_cgpa: minCgpa,
+          education: 'Bachelor',
+          location: location || 'Any',
+          experience: experience
+        };
+
+        let apiUrl = '/api/recruit';
+        let apiHeaders = { 'Content-Type': 'application/json' };
+        let apiBody = JSON.stringify(payload);
+
+        const e2eeSession = await fetchE2ESession();
+        if (e2eeSession && e2eeSession.session_id && e2eeSession.encryption_key) {
+          sessionId = e2eeSession.session_id;
+          try {
+            const encryptedPayload = await encryptPayloadAES(payload, e2eeSession.encryption_key);
+            apiUrl = '/api/recruit-encrypted';
+            apiHeaders = { 'Content-Type': 'application/json' };
+            apiBody = JSON.stringify({
+              encrypted_data: encryptedPayload,
+              session_id: sessionId
+            });
+            showToast('Job criteria encrypted client-side with AES-256-GCM', 'info');
+          } catch (encError) {
+            console.error('Client-side encryption failed, falling back to plaintext:', encError);
+            showToast('Encryption unavailable — proceeding in standard (non-E2EE) mode', 'warning');
+          }
+        }
+
+        advanceWorkflow();
+
+        const response = await fetch(apiUrl, {
+          method: 'POST',
+          headers: apiHeaders,
+          body: apiBody
+        });
+
+        advanceWorkflow();
+
+        if (!response.ok) throw new Error('Recruitment analysis failed');
+
+        const data = await response.json();
+
+        advanceWorkflow();
+
+        if (data.status === 'error') throw new Error(data.message || 'Unknown error');
+
+        const candidates = data.ranked_candidates || [];
+        state.rankedCandidates = candidates;
+
+        updateKPIs(candidates, data);
+        renderResults(candidates);
+
+        document.getElementById('leaderboardStatus').innerHTML = 
+          `<i class="fas fa-circle text-green-500 text-xs mr-1"></i>${data.total_resumes || candidates.length} resumes analyzed · ${data.eligible_candidates || candidates.filter(c => Number(c.score || 0) >= 50).length} shortlisted`;
+
+        showToast(`Analysis complete! ${candidates.length} candidates processed securely.`, 'success');
+        completeWorkflow();
+
+      } catch (error) {
+        console.error('Analysis error:', error);
+        showToast('Failed to analyze resumes. Please try again.', 'error');
+        elements.resultsBody.innerHTML = `
+          <tr>
+            <td colspan="5" class="p-8 text-center text-red-500">
+              <i class="fas fa-exclamation-circle text-3xl mb-2"></i>
+              <p>${error.message || 'Failed to process recruitment.'}</p>
             </td>
           </tr>
-        `).join('');
+        `;
+      } finally {
+        if (sessionId) {
+          await cleanupE2EESession(sessionId);
+          state.e2eeSession = null;
+        }
+        state.isProcessing = false;
+        updateAnalyzeButton(false);
+      }
+    }
+
+    function updateAnalyzeButton(processing) {
+      if (processing) {
+        elements.analyzeBtn.disabled = true;
+        elements.analyzeBtn.innerHTML = `
+          <i class="fas fa-spinner fa-spin"></i>
+          <span>Analyzing with AI Agents...</span>
+        `;
+      } else {
+        elements.analyzeBtn.disabled = false;
+        elements.analyzeBtn.innerHTML = `
+          <i class="fas fa-rocket"></i>
+          <span>Analyze Resumes with AI Agents</span>
+        `;
+      }
+    }
+
+    // ==================== RENDERING FUNCTIONS ====================
+    function renderSkeleton(count = 5) {
+      elements.resultsBody.innerHTML = Array.from({ length: count }, () => `
+        <tr>
+          <td class="p-3"><div class="skeleton h-5 rounded w-8"></div></td>
+          <td class="p-3"><div class="skeleton h-5 rounded w-32"></div></td>
+          <td class="p-3"><div class="skeleton h-5 rounded w-16"></div></td>
+          <td class="p-3"><div class="skeleton h-5 rounded w-40"></div></td>
+          <td class="p-3"><div class="skeleton h-8 rounded w-20"></div></td>
+        </tr>
+      `).join('');
+    }
+
+    function scoreClass(score) {
+      if (score >= 75) return 'score-green';
+      if (score >= 50) return 'score-yellow';
+      return 'score-red';
+    }
+
+    function updateKPIs(candidates, data = {}) {
+      const totalResumes = Number(data.total_resumes ?? candidates.length);
+      const eligibleCount = Number(data.eligible_candidates ?? candidates.filter(c => Number(c.score || 0) >= 50).length);
+      const topScore = candidates.length 
+        ? Math.max(...candidates.map(c => Number(c.score || 0))) 
+        : 0;
+      const shortlistedCount = eligibleCount;
+
+      animateNumber('kpiTotalResumes', totalResumes);
+      animateNumber('kpiEligibleCandidates', eligibleCount);
+      document.getElementById('kpiTopCandidateScore').textContent = `${topScore.toFixed(1)}%`;
+      animateNumber('kpiShortlistedCount', shortlistedCount);
+    }
+
+    function animateNumber(elementId, target) {
+      const element = document.getElementById(elementId);
+      let current = 0;
+      const increment = Math.ceil(target / 20);
+      const timer = setInterval(() => {
+        current += increment;
+        if (current >= target) {
+          current = target;
+          clearInterval(timer);
+        }
+        element.textContent = current;
+      }, 50);
+    }
+
+    function renderResults(candidates) {
+      if (!candidates.length) {
+        elements.resultsBody.innerHTML = `
+          <tr>
+            <td colspan="5" class="p-8 text-center text-slate-500">
+              <i class="fas fa-inbox text-3xl text-slate-300 mb-2"></i>
+              <p>No candidates found matching the criteria.</p>
+            </td>
+          </tr>
+        `;
+        return;
       }
 
-      document.addEventListener('click', (event) => {
-        const row = event.target.closest('tr[data-index]');
-        if (!row) return;
-        const index = Number(row.dataset.index);
-        const candidate = rankedCandidates[index];
-        if (!candidate) return;
-        activeCandidate = candidate;
-        const explanation = candidate.explanation || {};
-        const skills = Array.isArray(candidate.skills) ? candidate.skills : [];
-        const contactEmail = candidate.email || 'Not provided';
-        const contactPhone = candidate.phone || 'Not provided';
-        const linkedIn = candidate.linkedin || '';
-        const github = candidate.github || '';
-        modalContent.innerHTML = `
-          <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
-            <div>
-              <h4 class="text-lg font-semibold text-slate-900">${candidate.candidate_name || 'Unknown Candidate'}</h4>
-              <p class="text-slate-500">Rank ${candidate.rank || '-'} • Overall Fit Score <span class="score-badge ${scoreClass(candidate.score || 0)}">${Number(candidate.score || 0).toFixed(1)}%</span></p>
-            </div>
-            <div class="flex flex-wrap gap-2">
-              <button id="scheduleBtn" class="bg-[#1F4E78] text-white px-4 py-2 rounded-lg font-medium hover:bg-[#163a5a] transition">Schedule Interview</button>
-              <button id="voiceCallBtn" class="bg-emerald-700 text-white px-4 py-2 rounded-lg font-medium hover:bg-emerald-800 transition">Trigger Voice Call</button>
-            </div>
-          </div>
-          <div class="rounded-xl bg-slate-50 p-4">
-            <h5 class="font-semibold mb-2">Executive Summary</h5>
-            <p>${explanation.executive_summary || 'No summary available.'}</p>
-          </div>
-          <div>
-            <h5 class="font-semibold mb-2">Key Strengths</h5>
-            <div class="flex flex-wrap gap-2">${(explanation.key_strengths || []).map(item => `<span class="px-3 py-1 rounded-full pill-green text-sm">${item}</span>`).join('')}</div>
-          </div>
-          <div>
-            <h5 class="font-semibold mb-2">Missing / Weak Skills</h5>
-            <div class="flex flex-wrap gap-2">${(explanation.skill_gaps || []).map(item => `<span class="px-3 py-1 rounded-full pill-yellow text-sm">${item}</span>`).join('') || '<span class="px-3 py-1 rounded-full pill-green text-sm">No obvious gaps</span>'}</div>
-          </div>
-          <div>
-            <h5 class="font-semibold mb-2">Technical Interview Questions</h5>
-            <ul class="list-disc ml-5 space-y-1">${(explanation.interview_questions || []).map(item => `<li>${item}</li>`).join('')}</ul>
-          </div>
-          <div class="grid md:grid-cols-2 gap-4 rounded-xl border p-4">
-            <div>
-              <h5 class="font-semibold mb-2">Contact Details</h5>
-              <p><strong>Email:</strong> ${contactEmail}</p>
-              <p><strong>Phone:</strong> ${contactPhone}</p>
-            </div>
-            <div>
-              <h5 class="font-semibold mb-2">Profiles</h5>
-              <p>${linkedIn ? `<a class="text-[#1F4E78] underline" href="${linkedIn}" target="_blank">LinkedIn</a>` : 'LinkedIn not provided'}</p>
-              <p>${github ? `<a class="text-[#1F4E78] underline" href="${github}" target="_blank">GitHub</a>` : 'GitHub not provided'}</p>
-            </div>
-          </div>
-          <div class="rounded-xl border p-4 bg-slate-50">
-            <h5 class="font-semibold mb-2">Interview Scheduling</h5>
-            <form id="scheduleForm" class="space-y-3">
-              <input id="scheduleEmail" class="w-full border rounded-lg px-3 py-2" value="${contactEmail}" />
-              <input id="scheduleDate" type="date" class="w-full border rounded-lg px-3 py-2" />
-              <input id="scheduleTime" class="w-full border rounded-lg px-3 py-2" placeholder="e.g. 10:30 AM" />
-              <input id="meetingLink" class="w-full border rounded-lg px-3 py-2" value="https://meet.google.com" />
-              <textarea id="scheduleNotes" class="w-full border rounded-lg px-3 py-2" rows="3" placeholder="Add interview notes..."></textarea>
-              <button type="submit" class="bg-[#1F4E78] text-white px-4 py-2 rounded-lg font-medium hover:bg-[#163a5a] transition">Send Invitation</button>
-            </form>
+      updateMissingSkillsChart(candidates);
+
+      elements.resultsBody.innerHTML = candidates.map((candidate, index) => {
+        const score = Number(candidate.score || 0);
+        const email = candidate.email || candidate.contact_email || 'Not provided';
+        const name = candidate.candidate_name || candidate.name || `Candidate ${index + 1}`;
+        const phone = candidate.phone || 'Not provided';
+        const currentJobTitle = document.getElementById('jobTitle').value || 'the position';
+        
+        const displayName = state.anonymizedMode ? 'Candidate #' + (candidate.rank || index + 1) : name;
+        const displayEmail = state.anonymizedMode ? maskText(email) : email;
+        
+        return `
+          <tr class="hover:bg-slate-50 cursor-pointer transition" onclick="openCandidateModal(${index})">
+            <td class="p-3">
+              <span class="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center font-semibold text-slate-600">
+                ${candidate.rank || index + 1}
+              </span>
+            </td>
+            <td class="p-3">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center candidate-avatar ${state.anonymizedMode ? 'blur-sm' : ''}">
+                  <i class="fas fa-user text-primary"></i>
+                </div>
+                <div>
+                  <p class="font-medium text-slate-900 candidate-name ${state.anonymizedMode ? '' : ''}">${displayName}</p>
+                  <p class="text-xs text-slate-500">${candidate.current_role || candidate.experience || ''}</p>
+                </div>
+              </div>
+            </td>
+            <td class="p-3">
+              <span class="score-badge ${scoreClass(score)}">${score.toFixed(1)}%</span>
+            </td>
+            <td class="p-3">
+              <div class="flex items-center gap-2 text-sm text-slate-600">
+                <i class="fas fa-envelope text-slate-400"></i>
+                <span class="truncate max-w-[150px] candidate-email">${displayEmail}</span>
+              </div>
+            </td>
+            <td class="p-3 text-center">
+              <div class="flex items-center justify-center gap-1">
+                <button onclick="event.stopPropagation(); openCandidateModal(${index})" 
+                  class="text-primary hover:bg-primary/10 px-2 py-1.5 rounded-lg text-sm font-medium transition" title="View Profile">
+                  <i class="fas fa-eye"></i>
+                </button>
+                <button onclick="event.stopPropagation(); openScheduleModal(${JSON.stringify(email)})" 
+                  class="text-primary hover:bg-primary/10 px-2 py-1.5 rounded-lg text-sm font-medium transition" title="Schedule">
+                  <i class="fas fa-calendar"></i>
+                </button>
+                <button onclick="event.stopPropagation(); openOfferModal(${JSON.stringify(name)}, ${JSON.stringify(currentJobTitle)})" 
+                  class="text-primary hover:bg-primary/10 px-2 py-1.5 rounded-lg text-sm font-medium transition" title="Generate Offer">
+                  <i class="fas fa-file-contract"></i>
+                </button>
+                <button onclick="event.stopPropagation(); openVerifyModal(${JSON.stringify(name)})" 
+                  class="text-primary hover:bg-primary/10 px-2 py-1.5 rounded-lg text-sm font-medium transition" title="Verify Docs">
+                  <i class="fas fa-search"></i>
+                </button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function updateMissingSkillsChart(candidates) {
+      const skillCounts = {};
+      
+      candidates.forEach(candidate => {
+        const missingSkills = getMissingSkills(candidate);
+        missingSkills.forEach(skill => {
+          const normalized = String(skill || '').trim().toLowerCase();
+          if (normalized) skillCounts[normalized] = (skillCounts[normalized] || 0) + 1;
+        });
+      });
+
+      const skillEntries = Object.entries(skillCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+      const container = document.getElementById('missingSkillsBars');
+      const summaryText = document.getElementById('skillsSummaryText');
+
+      if (!skillEntries.length) {
+        container.innerHTML = `
+          <div class="text-sm text-slate-500 text-center py-4">
+            <i class="fas fa-check-circle text-green-500 text-2xl mb-2"></i>
+            <p>No significant skill gaps detected!</p>
           </div>
         `;
+        summaryText.textContent = 'All skills matched';
+        return;
+      }
+
+      const maxCount = Math.max(...skillEntries.map(([, count]) => count));
+
+      container.innerHTML = skillEntries.map(([skill, count]) => `
+        <div>
+          <div class="flex items-center justify-between text-sm text-slate-600 mb-1.5">
+            <span class="font-medium capitalize">${skill}</span>
+            <span class="text-slate-500">${count} candidate${count > 1 ? 's' : ''} missing</span>
+          </div>
+          <div class="h-3 rounded-full bg-slate-100 overflow-hidden">
+            <div class="h-full rounded-full bg-gradient-to-r from-primary to-primary/70 transition-all duration-500" 
+              style="width: ${(count / maxCount) * 100}%;"></div>
+          </div>
+        </div>
+      `).join('');
+
+      summaryText.textContent = `${skillEntries[0][0]} is most commonly missing`;
+    }
+
+    function getMissingSkills(candidate) {
+      if (candidate.explanation?.skill_gaps) return candidate.explanation.skill_gaps;
+      if (candidate.skill_gaps) return candidate.skill_gaps;
+      if (candidate.missing_skills) return candidate.missing_skills;
+      return [];
+    }
+
+    // ==================== CANDIDATE MODAL ====================
+    function openCandidateModal(index) {
+      const candidate = state.rankedCandidates[index];
+      if (!candidate) return;
+
+      state.activeCandidate = candidate;
+      const explanation = candidate.explanation || {};
+      const score = Number(candidate.score || 0);
+      const email = candidate.email || candidate.contact_email || 'Not provided';
+      const phone = candidate.phone || candidate.contact_phone || 'Not provided';
+      const linkedin = candidate.linkedin || candidate.linkedin_url || '';
+      const github = candidate.github || candidate.github_url || '';
+
+      const strengths = explanation.key_strengths || [];
+      const gaps = explanation.skill_gaps || [];
+      const questions = explanation.interview_questions || [];
+      const summary = explanation.executive_summary || 'No executive summary available.';
+
+      elements.modalBody.innerHTML = `
+        <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+          <div class="flex items-start gap-4">
+            <div class="w-16 h-16 rounded-xl bg-primary/10 flex items-center justify-center">
+              <i class="fas fa-user text-3xl text-primary"></i>
+            </div>
+            <div>
+              <h4 class="text-xl font-bold text-slate-900">${candidate.candidate_name || candidate.name || 'Unknown Candidate'}</h4>
+              <p class="text-slate-500">
+                Rank #${candidate.rank || index + 1} • 
+                <span class="score-badge ${scoreClass(score)}">${score.toFixed(1)}% Match</span>
+              </p>
+              <p class="text-sm text-slate-600 mt-1">${candidate.current_role || candidate.experience || ''}</p>
+            </div>
+          </div>
+          <div class="flex gap-2 flex-wrap">
+            <button onclick="openScheduleModal('${email}')" 
+              class="bg-primary text-white px-4 py-2.5 rounded-lg font-medium hover:bg-primary-dark transition flex items-center gap-2 text-sm">
+              <i class="fas fa-calendar-plus"></i>
+              Schedule
+            </button>
+            <button onclick="triggerVoiceCall()" 
+              class="bg-emerald-600 text-white px-4 py-2.5 rounded-lg font-medium hover:bg-emerald-700 transition flex items-center gap-2 text-sm">
+              <i class="fas fa-phone"></i>
+              Voice Call
+            </button>
+            <button onclick="startVoiceScreening('${candidate.candidate_name || candidate.name}')" 
+              class="bg-purple-600 text-white px-4 py-2.5 rounded-lg font-medium hover:bg-purple-700 transition flex items-center gap-2 text-sm">
+              <i class="fas fa-microphone"></i>
+              Voice Screening
+            </button>
+          </div>
+        </div>
+
+        <div class="rounded-xl bg-gradient-to-br from-slate-50 to-slate-100 p-5 border border-slate-200">
+          <h5 class="font-semibold text-slate-900 mb-3 flex items-center gap-2">
+            <i class="fas fa-lightbulb text-yellow-500"></i>
+            Executive Summary
+          </h5>
+          <p class="text-slate-700 leading-relaxed">${summary}</p>
+        </div>
+
+        <div class="grid md:grid-cols-2 gap-5">
+          <div class="rounded-xl border border-slate-200 p-5">
+            <h5 class="font-semibold text-slate-900 mb-3 flex items-center gap-2">
+              <i class="fas fa-thumbs-up text-green-500"></i>
+              Key Strengths
+            </h5>
+            <div class="flex flex-wrap gap-2">
+              ${strengths.length > 0 
+                ? strengths.map(s => `<span class="px-3 py-1 rounded-full pill-green text-sm">${s}</span>`).join('')
+                : '<span class="text-slate-500 text-sm">No specific strengths identified</span>'}
+            </div>
+          </div>
+
+          <div class="rounded-xl border border-slate-200 p-5">
+            <h5 class="font-semibold text-slate-900 mb-3 flex items-center gap-2">
+              <i class="fas fa-exclamation-triangle text-yellow-500"></i>
+              Missing / Weak Skills
+            </h5>
+            <div class="flex flex-wrap gap-2">
+              ${gaps.length > 0 
+                ? gaps.map(s => `<span class="px-3 py-1 rounded-full pill-yellow text-sm">${s}</span>`).join('')
+                : '<span class="text-slate-500 text-sm">No significant gaps detected</span>'}
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 p-5">
+          <h5 class="font-semibold text-slate-900 mb-3 flex items-center gap-2">
+            <i class="fas fa-question-circle text-primary"></i>
+            AI-Generated Interview Questions
+          </h5>
+          <ul class="space-y-3">
+            ${questions.length > 0 
+              ? questions.map((q, i) => `
+                <li class="flex items-start gap-3">
+                  <span class="w-6 h-6 rounded-full bg-primary/10 flex items-center justify-center text-xs font-semibold text-primary flex-shrink-0">${i + 1}</span>
+                  <span class="text-slate-700">${q}</span>
+                </li>
+              `).join('')
+              : '<li class="text-slate-500">No questions generated</li>'}
+          </ul>
+        </div>
+
+        <div class="grid md:grid-cols-2 gap-5">
+          <div class="rounded-xl border border-slate-200 p-5">
+            <h5 class="font-semibold text-slate-900 mb-3 flex items-center gap-2">
+              <i class="fas fa-address-card text-primary"></i>
+              Contact Details
+            </h5>
+            <div class="space-y-2 text-sm">
+              <p><span class="text-slate-500">Email:</span> <span class="text-slate-900">${email}</span></p>
+              <p><span class="text-slate-500">Phone:</span> <span class="text-slate-900">${phone}</span></p>
+            </div>
+          </div>
+          <div class="rounded-xl border border-slate-200 p-5">
+            <h5 class="font-semibold text-slate-900 mb-3 flex items-center gap-2">
+              <i class="fas fa-link text-primary"></i>
+              Professional Profiles
+            </h5>
+            <div class="space-y-2 text-sm">
+              <p>
+                <span class="text-slate-500">LinkedIn:</span>
+                ${linkedin 
+                  ? `<a href="${linkedin}" target="_blank" class="text-primary hover:underline ml-1">${linkedin}</a>` 
+                  : '<span class="text-slate-400 ml-1">Not provided</span>'}
+              </p>
+              <p>
+                <span class="text-slate-500">GitHub:</span>
+                ${github 
+                  ? `<a href="${github}" target="_blank" class="text-primary hover:underline ml-1">${github}</a>` 
+                  : '<span class="text-slate-400 ml-1">Not provided</span>'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Audio Summary Section -->
+        <div class="rounded-xl border border-slate-200 p-5">
+          <h5 class="font-semibold text-slate-900 mb-3 flex items-center gap-2">
+            <i class="fas fa-headphones text-primary"></i>
+            Audio Summary
+          </h5>
+          <div class="flex items-center gap-4">
+            <button onclick="generateAudioSummary('${candidate.candidate_name || candidate.name}')" 
+              class="bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-primary-dark transition flex items-center gap-2 text-sm">
+              <i class="fas fa-play-circle"></i>
+              Generate Audio Summary
+            </button>
+            <audio id="audioPlayer" controls class="hidden">
+              <source src="" type="audio/mpeg">
+              Your browser does not support the audio element.
+            </audio>
+          </div>
+          <p id="audioStatus" class="text-sm text-slate-500 mt-2"></p>
+        </div>
+      `;
+
+      elements.candidateModal.classList.remove('hidden');
+      elements.candidateModal.classList.add('flex');
+    }
+
+    function closeCandidateModal() {
+      elements.candidateModal.classList.add('hidden');
+      elements.candidateModal.classList.remove('flex');
+      state.activeCandidate = null;
+    }
+
+    document.getElementById('closeModal').addEventListener('click', closeCandidateModal);
+    elements.candidateModal.addEventListener('click', (e) => {
+      if (e.target === elements.candidateModal) closeCandidateModal();
+    });
+
+    // ==================== SCHEDULE MODAL ====================
+    function openScheduleModal(email = '') {
+      document.getElementById('scheduleEmail').value = email || (state.activeCandidate?.email || '');
+      elements.scheduleModal.classList.remove('hidden');
+      elements.scheduleModal.classList.add('flex');
+    }
+
+    function closeScheduleModal() {
+      elements.scheduleModal.classList.add('hidden');
+      elements.scheduleModal.classList.remove('flex');
+    }
+
+    elements.scheduleModal.addEventListener('click', (e) => {
+      if (e.target === elements.scheduleModal) closeScheduleModal();
+    });
+
+    document.getElementById('sendInviteBtn').addEventListener('click', async () => {
+      const email = document.getElementById('scheduleEmail').value;
+      const date = document.getElementById('scheduleDate').value;
+      const time = document.getElementById('scheduleTime').value;
+      const meetingLink = document.getElementById('scheduleMeetingLink').value;
+      const jobTitle = document.getElementById('jobTitle').value || 'the position';
+
+      if (!email || !date || !time) {
+        showToast('Please fill in all required fields', 'error');
+        return;
+      }
+
+      const btn = document.getElementById('sendInviteBtn');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Sending...';
+
+      try {
+        const response = await fetch('/api/schedule-interviews', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            candidate_emails: [email],
+            interview_date: date,
+            interview_time: time,
+            meeting_link: meetingLink,
+            job_title: jobTitle
+          })
+        });
+
+        const result = await response.json();
+
+        if (result.status === 'queued' || result.status === 'skipped') {
+          showToast('Interview invitation sent successfully!', 'success');
+        } else {
+          showToast('Failed to send invitation', 'error');
+        }
+      } catch (error) {
+        showToast('Failed to send invitation. Please try again.', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fas fa-paper-plane"></i> Send Interview Invitation';
+        closeScheduleModal();
+      }
+    });
+
+    // ==================== VOICE CALL ====================
+    async function triggerVoiceCall() {
+      const candidate = state.activeCandidate;
+      if (!candidate) { showToast('No candidate selected', 'error'); return; }
+
+      const phoneNumber = candidate.phone || candidate.contact_phone;
+      if (!phoneNumber) { showToast('No phone number available', 'warning'); return; }
+
+      const candidateName = candidate.candidate_name || candidate.name || 'Candidate';
+      const jobTitle = document.getElementById('jobTitle').value || 'the position';
+      const interviewDate = document.getElementById('scheduleDate').value || 'to be confirmed';
+
+      try {
+        const response = await fetch('/api/trigger-voice-call', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone_number: phoneNumber,
+            candidate_name: candidateName,
+            job_title: jobTitle,
+            interview_date: interviewDate
+          })
+        });
+
+        const result = await response.json();
+
+        if (response.ok || result.status !== 'error') {
+          showToast(`Voice call initiated for ${candidateName}`, 'success');
+        } else {
+          showToast(result.message || 'Failed to trigger voice call', 'error');
+        }
+      } catch (error) {
+        showToast('Failed to trigger voice call', 'error');
+      }
+    }
+
+    // ==================== VOICE SCREENING ====================
+    function startVoiceScreening(candidateName) {
+      showToast(`Starting voice screening for ${candidateName}...`, 'info');
+      closeCandidateModal();
+      
+      // Open voice assistant modal for screening
+      document.getElementById('voiceStatus').textContent = `Screening: ${candidateName}`;
+      elements.voiceAssistantModal.classList.remove('hidden');
+      elements.voiceAssistantModal.classList.add('flex');
+    }
+
+    async function generateAudioSummary(candidateName) {
+      const candidate = state.activeCandidate;
+      if (!candidate) return;
+
+      document.getElementById('audioStatus').textContent = 'Generating audio summary...';
+      
+      const candidateId = encodeURIComponent(candidateName || candidate.candidate_name || candidate.name || candidate.email || 'candidate');
+
+      try {
+        const response = await fetch(`/api/generate-audio-summary/${candidateId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(candidate)
+        });
+
+        const result = await response.json();
+        
+        if (result.status === 'processing') {
+          document.getElementById('audioStatus').textContent = 'Audio summary is being generated. Check back in a moment.';
+          showToast('Audio summary generation started', 'info');
+        } else {
+          document.getElementById('audioStatus').textContent = result.message || 'Could not generate audio summary';
+        }
+      } catch (error) {
+        document.getElementById('audioStatus').textContent = 'Failed to generate audio summary';
+        showToast('Failed to generate audio summary', 'error');
+      }
+    }
+
+    // ==================== VOICE ASSISTANT ====================
+    function toggleVoiceAssistant() {
+      const modal = elements.voiceAssistantModal;
+      if (modal.classList.contains('hidden')) {
         modal.classList.remove('hidden');
         modal.classList.add('flex');
-        document.getElementById('scheduleForm')?.addEventListener('submit', async (event) => {
-          event.preventDefault();
-          const email = document.getElementById('scheduleEmail').value;
-          const date = document.getElementById('scheduleDate').value;
-          const time = document.getElementById('scheduleTime')?.value || 'TBD';
-          const meetingLink = document.getElementById('meetingLink')?.value || 'https://meet.google.com';
-          const jobTitle = document.getElementById('jobTitle').value || 'the role';
+      } else {
+        closeVoiceAssistant();
+      }
+    }
 
-          try {
-            const response = await fetch('/api/schedule-interviews', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                candidate_emails: [email],
-                interview_date: date || 'To be confirmed',
-                interview_time: time,
-                meeting_link: meetingLink,
-                job_title: jobTitle
-              })
-            });
-            if (response.ok) {
-              alert(`Interview invitation sent to ${email}.`);
-            } else {
-              alert('Unable to send the interview invitation.');
-            }
-          } catch (error) {
-            alert('Unable to send the interview invitation.');
-          }
-        });
+    function closeVoiceAssistant() {
+      elements.voiceAssistantModal.classList.add('hidden');
+      elements.voiceAssistantModal.classList.remove('flex');
+      if (state.voiceRecording) {
+        stopVoiceRecording();
+      }
+    }
 
-        document.getElementById('voiceCallBtn')?.addEventListener('click', async () => {
-          const phoneNumber = activeCandidate?.phone;
-          const candidateName = activeCandidate?.candidate_name || 'Candidate';
-          const jobTitle = document.getElementById('jobTitle').value || 'the role';
-          const interviewDate = document.getElementById('scheduleDate').value || 'to be confirmed';
+    function startVoiceRecording() {
+      if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+        showToast('Speech recognition not supported in this browser', 'error');
+        return;
+      }
 
-          if (!phoneNumber) {
-            alert('No phone number is available for this candidate.');
-            return;
-          }
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      state.recognition = new SpeechRecognition();
+      state.recognition.lang = 'en-US';
+      state.recognition.continuous = false;
+      state.recognition.interimResults = false;
 
-          try {
-            const response = await fetch('/api/trigger-voice-call', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                phone_number: phoneNumber,
-                candidate_name: candidateName,
-                job_title: jobTitle,
-                interview_date: interviewDate
-              })
-            });
-            const payload = await response.json();
-            if (response.ok) {
-              alert(`Voice notification triggered for ${candidateName}.`);
-            } else {
-              alert(payload.detail || 'Unable to trigger the voice call.');
-            }
-          } catch (error) {
-            alert('Unable to trigger the voice call.');
-          }
-        });
-      });
+      state.recognition.onstart = () => {
+        state.voiceRecording = true;
+        document.getElementById('voiceRecordBtn').innerHTML = '<i class="fas fa-stop"></i> Stop Recording';
+        document.getElementById('voiceRecordBtn').classList.add('bg-red-600', 'hover:bg-red-700');
+        document.getElementById('voiceStatus').textContent = 'Listening... Speak your command';
+        document.getElementById('voiceAssistantBtn').classList.add('listening');
+        document.getElementById('voiceVisualizer').classList.add('bg-red-100');
+      };
 
-      document.getElementById('closeModal').addEventListener('click', () => {
-        modal.classList.add('hidden');
-        modal.classList.remove('flex');
-      });
-
-      runBtn.addEventListener('click', async () => {
-        statusBadge.textContent = 'Processing...';
-        runBtn.disabled = true;
-        runBtn.innerHTML = '<span class="inline-block animate-spin mr-2">⟳</span>Processing...';
-        renderSkeleton();
-
+      state.recognition.onresult = async (event) => {
+        const transcript = event.results[0][0].transcript;
+        document.getElementById('voiceTranscript').textContent = transcript;
+        document.getElementById('voiceResult').classList.remove('hidden');
+        
+        // Send to backend for processing
         try {
-          if (selectedFiles.length) {
-            const uploadForm = new FormData();
-            selectedFiles.forEach(file => uploadForm.append('files', file));
-            await fetch('/api/upload-resumes', {
-              method: 'POST',
-              body: uploadForm
-            });
-          }
-
-          const payload = {
-            job_role: document.getElementById('jobTitle').value,
-            required_skills: document.getElementById('requiredSkills').value.split(',').map(item => item.trim()).filter(Boolean),
-            minimum_cgpa: Number(document.getElementById('minCgpa').value || 0),
-            education: 'Bachelor',
-            location: document.getElementById('location').value,
-            experience: 'Software Engineer'
-          };
-
-          const response = await fetch('/api/recruit', {
+          const response = await fetch('/api/voice-command', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+            body: JSON.stringify({
+              transcript: transcript,
+              context: {
+                totalCandidates: state.rankedCandidates.length
+              }
+            })
           });
-          const data = await response.json();
-          renderResults(data.ranked_candidates || [], data);
-          statusBadge.textContent = `${data.eligible_candidates || 0} shortlisted`;
-        } catch (error) {
-          statusBadge.textContent = 'Error';
-          resultsBody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-red-600">Failed to process recruitment.</td></tr>';
-        } finally {
-          runBtn.disabled = false;
-          runBtn.innerHTML = 'Run Recruitment Ranking';
-        }
-      });
 
-      exportBtn.addEventListener('click', async () => {
-        exportBtn.disabled = true;
-        exportBtn.textContent = 'Preparing...';
-        try {
-          const response = await fetch('/api/export-excel', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(rankedCandidates)
-          });
-          const blob = await response.blob();
-          const url = window.URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = 'recruitment_results.xlsx';
-          link.click();
-          window.URL.revokeObjectURL(url);
+          const result = await response.json();
+          
+          if (result.status === 'success') {
+            const actions = result.result.suggested_actions || [];
+            const filters = result.result.filters || {};
+            
+            document.getElementById('voiceActions').innerHTML = actions.map(action => 
+              `<span class="px-3 py-1 rounded-full bg-primary/10 text-primary text-sm">${action}</span>`
+            ).join('');
+
+            // Apply filters if any
+            if (filters.skills || filters.experience || filters.sort_by) {
+              showToast(`Filters applied: ${JSON.stringify(filters)}`, 'info');
+            }
+          }
         } catch (error) {
-          alert('Failed to download Excel report.');
-        } finally {
-          exportBtn.disabled = false;
-          exportBtn.textContent = 'Download Excel Report';
+          console.error('Voice command error:', error);
         }
-      });
-    </script>
-  </body>
+      };
+
+      state.recognition.onerror = (event) => {
+        showToast('Voice recognition error: ' + event.error, 'error');
+        stopVoiceRecording();
+      };
+
+      state.recognition.onend = () => {
+        stopVoiceRecording();
+      };
+
+      state.recognition.start();
+    }
+
+    function stopVoiceRecording() {
+      state.voiceRecording = false;
+      if (state.recognition) {
+        state.recognition.stop();
+      }
+      document.getElementById('voiceRecordBtn').innerHTML = '<i class="fas fa-microphone"></i> Start Recording';
+      document.getElementById('voiceRecordBtn').classList.remove('bg-red-600', 'hover:bg-red-700');
+      document.getElementById('voiceStatus').textContent = 'Recording stopped';
+      document.getElementById('voiceAssistantBtn').classList.remove('listening');
+      document.getElementById('voiceVisualizer').classList.remove('bg-red-100');
+    }
+
+    // ==================== OFFER LETTER ====================
+    function openOfferModal(candidateName, jobTitle) {
+      document.getElementById('offerCandidateName').value = candidateName || '';
+      document.getElementById('offerJobTitle').value = jobTitle || document.getElementById('jobTitle').value || '';
+      elements.offerModal.classList.remove('hidden');
+      elements.offerModal.classList.add('flex');
+    }
+
+    function closeOfferModal() {
+      elements.offerModal.classList.add('hidden');
+      elements.offerModal.classList.remove('flex');
+    }
+
+    async function generateOfferLetter() {
+      const formData = new FormData();
+      formData.append('candidate_name', document.getElementById('offerCandidateName').value);
+      formData.append('job_title', document.getElementById('offerJobTitle').value);
+      formData.append('start_date', document.getElementById('offerStartDate').value);
+      formData.append('ctc', document.getElementById('offerCtc').value);
+      formData.append('location', document.getElementById('offerLocation').value);
+      formData.append('company_name', document.getElementById('offerCompanyName').value);
+
+      try {
+        const response = await fetch('/api/generate-offer-letter', {
+          method: 'POST',
+          body: formData
+        });
+
+        const result = await response.json();
+
+        if (result.status === 'success') {
+          showToast('Offer letter generated successfully!', 'success');
+          // Download the offer letter
+          window.open(result.download_url, '_blank');
+          closeOfferModal();
+        } else {
+          showToast(result.message || 'Failed to generate offer letter', 'error');
+        }
+      } catch (error) {
+        showToast('Failed to generate offer letter', 'error');
+      }
+    }
+
+    // ==================== DOCUMENT VERIFICATION ====================
+    function openVerifyModal(candidateName) {
+      document.getElementById('verifyCandidateName').value = candidateName || '';
+      elements.verifyModal.classList.remove('hidden');
+      elements.verifyModal.classList.add('flex');
+    }
+
+    function closeVerifyModal() {
+      elements.verifyModal.classList.add('hidden');
+      elements.verifyModal.classList.remove('flex');
+      document.getElementById('verifyResult').classList.add('hidden');
+    }
+
+    document.getElementById('verifyDropzone').addEventListener('click', () => {
+      document.getElementById('verifyFileInput').click();
+    });
+
+    document.getElementById('verifyFileInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (file) {
+        document.getElementById('verifyFileName').textContent = file.name;
+        document.getElementById('verifyFileName').classList.remove('hidden');
+      }
+    });
+
+    async function verifyDocument() {
+      const candidateName = document.getElementById('verifyCandidateName').value;
+      const docType = document.getElementById('verifyDocType').value;
+      const fileInput = document.getElementById('verifyFileInput');
+
+      if (!candidateName) {
+        showToast('Please enter candidate name', 'error');
+        return;
+      }
+
+      if (!fileInput.files[0]) {
+        showToast('Please upload a document', 'error');
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append('file', fileInput.files[0]);
+      formData.append('document_type', docType);
+      formData.append('candidate_name', candidateName);
+
+      try {
+        const response = await fetch('/api/verify-document', {
+          method: 'POST',
+          body: formData
+        });
+
+        const result = await response.json();
+
+        if (result.status === 'success') {
+          const r = result.result;
+          document.getElementById('verifyResult').innerHTML = `
+            <h4 class="font-semibold mb-2">Verification Result</h4>
+            <div class="space-y-2 text-sm">
+              <p><span class="text-slate-500">Status:</span> 
+                <span class="${r.verified ? 'text-green-600' : 'text-yellow-600'} font-medium">
+                  ${r.verified ? 'Verified' : 'Needs Review'}
+                </span>
+              </p>
+              <p><span class="text-slate-500">Confidence:</span> ${Math.round(r.confidence * 100)}%</p>
+              <p><span class="text-slate-500">Notes:</span> ${r.verification_notes}</p>
+            </div>
+          `;
+          document.getElementById('verifyResult').classList.remove('hidden');
+          showToast('Document verification completed', 'success');
+        } else {
+          showToast(result.message || 'Verification failed', 'error');
+        }
+      } catch (error) {
+        showToast('Failed to verify document', 'error');
+      }
+    }
+
+    // ==================== EXPORT EXCEL ====================
+    elements.exportBtn.addEventListener('click', async () => {
+      if (state.rankedCandidates.length === 0) {
+        showToast('No candidates to export', 'warning');
+        return;
+      }
+
+      elements.exportBtn.disabled = true;
+      elements.exportBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Preparing...';
+
+      try {
+        const response = await fetch('/api/export-excel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(state.rankedCandidates)
+        });
+
+        if (!response.ok) throw new Error('Export failed');
+
+        const blob = await response.blob();
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `recruitment_results_${new Date().toISOString().split('T')[0]}.xlsx`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+
+        showToast('Excel report downloaded successfully!', 'success');
+      } catch (error) {
+        showToast('Failed to export Excel report', 'error');
+      } finally {
+        elements.exportBtn.disabled = false;
+        elements.exportBtn.innerHTML = '<i class="fas fa-file-excel"></i> Export Excel';
+      }
+    });
+
+    // ==================== ANALYZE BUTTON ====================
+    elements.analyzeBtn.addEventListener('click', runRecruitmentAnalysis);
+
+    // ==================== KEYBOARD SHORTCUTS ====================
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeCandidateModal();
+        closeScheduleModal();
+        closeOfferModal();
+        closeVerifyModal();
+        closeVoiceAssistant();
+      }
+    });
+
+    // ==================== INITIALIZATION ====================
+    document.addEventListener('DOMContentLoaded', () => {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      document.getElementById('scheduleDate').value = tomorrow.toISOString().split('T')[0];
+      document.getElementById('scheduleTime').value = '10:00';
+      document.getElementById('offerStartDate').value = tomorrow.toISOString().split('T')[0];
+
+      console.log('Agentic HR AI Dashboard initialized');
+    });
+  </script>
+</body>
 </html>

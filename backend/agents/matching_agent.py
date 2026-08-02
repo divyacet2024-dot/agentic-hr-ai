@@ -47,7 +47,7 @@ class MatchingAgent:
             + (location_score * 0.10),
             2,
         )
-        eligible = overall_score > 50.0
+        eligible = overall_score >= 50.0
 
         remarks = self._generate_remarks(overall_score, eligible)
         self.logger.info(
@@ -132,7 +132,7 @@ class MatchingAgent:
         if not required_education:
             return 100.0
         if not candidate_education:
-            return 0.0
+            return 50.0
 
         if required_education in candidate_education or candidate_education in required_education:
             return 100.0
@@ -149,7 +149,7 @@ class MatchingAgent:
         if minimum_cgpa is None:
             return 100.0 if candidate_cgpa is not None else 0.0
         if candidate_cgpa is None:
-            return 0.0
+            return 50.0
         if candidate_cgpa >= minimum_cgpa:
             return 100.0
         if minimum_cgpa <= 0:

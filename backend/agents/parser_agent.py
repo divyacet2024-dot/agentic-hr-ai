@@ -1,6 +1,9 @@
+import logging
 import re
 from pathlib import Path
 from typing import List, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 
 class ResumeParserAgent:
@@ -32,21 +35,42 @@ class ResumeParserAgent:
 
     def _extract_text(self) -> str:
         if self.file_type == "pdf":
-            import pdfplumber
+            try:
+                import pdfplumber
 
-            text_parts: List[str] = []
-            with pdfplumber.open(str(self.file_path)) as pdf:
-                for page in pdf.pages:
-                    page_text = page.extract_text() or ""
-                    if page_text:
-                        text_parts.append(page_text)
-            self.text = "\n".join(text_parts)
+                text_parts: List[str] = []
+                with pdfplumber.open(str(self.file_path)) as pdf:
+                    for page in pdf.pages:
+                        page_text = page.extract_text() or ""
+                        if page_text:
+                            text_parts.append(page_text)
+                self.text = "\n".join(text_parts)
+                if not self.text:
+                    self.text = self._extract_text_with_pdfminer()
+            except Exception as exc:
+                logger.warning(
+                    "PDF parsing failed for %s with pdfplumber: %s. Attempting fallback parsers.",
+                    self.file_path,
+                    exc,
+                )
+                self.text = self._extract_text_with_pdfminer()
+            if not self.text:
+                self.text = self._extract_text_from_raw_bytes()
+
         elif self.file_type == "docx":
-            from docx import Document
+            try:
+                from docx import Document
 
-            document = Document(str(self.file_path))
-            paragraphs = [paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()]
-            self.text = "\n".join(paragraphs)
+                document = Document(str(self.file_path))
+                paragraphs = [paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()]
+                self.text = "\n".join(paragraphs)
+            except Exception as exc:
+                logger.warning(
+                    "DOCX parsing failed for %s: %s. Resume text will be empty.",
+                    self.file_path,
+                    exc,
+                )
+                self.text = ""
         else:
             self.text = ""
 
@@ -71,10 +95,14 @@ class ResumeParserAgent:
             return None
 
         first_line = lines[0]
+        if ':' in first_line.lower() and 'name' in first_line.lower():
+            return first_line.split(':', 1)[1].strip() or first_line
         if re.search(r"\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,3}\b", first_line):
             return first_line
 
         for line in lines[:8]:
+            if ':' in line.lower() and 'name' in line.lower():
+                return line.split(':', 1)[1].strip() or line
             if re.search(r"\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,3}\b", line):
                 return line
 
@@ -170,3 +198,39 @@ class ResumeParserAgent:
                 experience.append(line)
 
         return experience
+
+    def _extract_text_with_pdfminer(self) -> str:
+        try:
+            import importlib
+
+            pdfminer_spec = importlib.util.find_spec("pdfminer.high_level")
+            if pdfminer_spec is None:
+                raise ImportError("pdfminer.six is not installed")
+
+            from pdfminer.high_level import extract_text
+
+            text = extract_text(str(self.file_path)) or ""
+            return text
+        except Exception as exc:
+            logger.warning(
+                "PDF parsing fallback with pdfminer failed for %s: %s. Resume text will be empty.",
+                self.file_path,
+                exc,
+            )
+            return ""
+
+    def _extract_text_from_raw_bytes(self) -> str:
+        try:
+            with self.file_path.open("rb") as handle:
+                raw = handle.read()
+            text = raw.decode("utf-8", errors="ignore")
+            if not text.strip():
+                text = raw.decode("latin-1", errors="ignore")
+            return text
+        except Exception as exc:
+            logger.warning(
+                "Fallback raw-byte text extraction failed for %s: %s. Resume text will be empty.",
+                self.file_path,
+                exc,
+            )
+            return ""

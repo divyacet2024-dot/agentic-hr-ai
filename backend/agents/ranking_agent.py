@@ -18,7 +18,7 @@ class RankingAgent:
         try:
             eligible_candidates = [candidate for candidate in candidates if self._is_eligible(candidate)]
             sorted_candidates = sorted(
-                eligible_candidates,
+                candidates,
                 key=lambda item: (-float(item.get("score", 0)), str(item.get("candidate_name", ""))),
             )
 
@@ -34,20 +34,17 @@ class RankingAgent:
                 else:
                     current_rank = previous_rank
 
-                ranked_candidates.append(
-                    {
-                        "rank": current_rank,
-                        "candidate_name": candidate.get("candidate_name", "Unknown"),
-                        "score": round(score, 2),
-                        "remarks": candidate.get("remarks", "No remarks"),
-                    }
-                )
+                ranked_candidate = dict(candidate)
+                ranked_candidate["rank"] = current_rank
+                ranked_candidate["score"] = round(score, 2)
+                ranked_candidate["remarks"] = candidate.get("remarks", "No remarks")
+                ranked_candidates.append(ranked_candidate)
 
                 previous_score = score
 
             return {
                 "total_candidates": len(candidates),
-                "eligible_candidates": len(ranked_candidates),
+                "eligible_candidates": len(eligible_candidates),
                 "ranked_candidates": ranked_candidates,
             }
         except Exception as exc:
@@ -55,7 +52,7 @@ class RankingAgent:
             raise ValueError(f"Unable to rank candidates: {exc}") from exc
 
     def _is_eligible(self, candidate: Dict[str, Any]) -> bool:
-        """Return True when the candidate is eligible for ranking."""
+        """Return True when the candidate is eligible for shortlist counting."""
         if not isinstance(candidate, dict):
             return False
         return bool(candidate.get("eligible", False))

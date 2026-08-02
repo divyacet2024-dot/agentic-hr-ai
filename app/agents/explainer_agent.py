@@ -36,19 +36,37 @@ class CandidateExplainerAgent:
 
         prompt = self._build_prompt(candidate_data, job_requirements)
 
-        for attempt in range(3):
-            try:
-                response = await asyncio.wait_for(self._call_llm(prompt), timeout=self.timeout)
-                parsed = self._parse_response(response)
-                if parsed:
-                    return parsed
-            except (asyncio.TimeoutError, RuntimeError, ValueError) as exc:
-                self.logger.warning("Candidate explainer attempt %s failed: %s", attempt + 1, exc)
-                if attempt == 2:
-                    break
-                await asyncio.sleep(1)
+        # Attempt providers in preferred order with retries
+        providers = []
+        if self._provider == "gemini":
+            providers = ["gemini", "openai"]
+        elif self._provider == "openai":
+            providers = ["openai", "gemini"]
+        else:
+            providers = ["openai", "gemini"]
 
-        return self._fallback_response(candidate_data, job_requirements)
+        last_exc = None
+        for provider in providers:
+            for attempt in range(2):
+                try:
+                    self.logger.info("Explainer: invoking provider=%s attempt=%s prompt_size=%s", provider, attempt + 1, len(prompt))
+                    if provider == "gemini":
+                        raw = await asyncio.wait_for(self._call_gemini(prompt), timeout=self.timeout)
+                    else:
+                        raw = await asyncio.wait_for(self._call_openai(prompt), timeout=self.timeout)
+
+                    parsed = self._parse_response(raw, candidate_data, job_requirements)
+                    if parsed:
+                        parsed.setdefault("_meta", {})["provider"] = provider
+                        return parsed
+                except (asyncio.TimeoutError, RuntimeError, ValueError, Exception) as exc:
+                    last_exc = exc
+                    self.logger.warning("Explainer: provider=%s attempt=%s failed: %s", provider, attempt + 1, exc)
+                    await asyncio.sleep(0.5)
+
+        # If all providers failed, return structured local explanation
+        self.logger.warning("Explainer: all providers failed, returning local structured explanation: %s", last_exc)
+        return self._fallback_structured_response(candidate_data, job_requirements)
 
     def _build_prompt(self, candidate_data: dict, job_requirements: dict) -> str:
         return f"""
@@ -62,14 +80,26 @@ Job requirements:
 
 Return a JSON object with exactly these keys:
 - executive_summary: 2-3 sentences summarizing why the candidate is shortlisted.
-- key_strengths: array of 3 strings listing the top matching qualifications or projects.
-- skill_gaps: array of missing or weak areas relative to the job spec.
+- match_score: numeric value between 0 and 100.
+- why_selected: array of strings explaining why this candidate was selected.
+- why_deducted: array of strings explaining why points were deducted.
+- technical_strengths: array of strings listing the top technical strengths.
+- weaknesses: array of strings listing the candidate's weaknesses.
+- missing_skills: array of strings listing missing or weak required skills.
+- hiring_recommendation: string with a short hiring recommendation.
+- confidence_score: numeric value between 0 and 1.
 - interview_questions: array of 3 strings containing tailored technical or behavioral interview questions.
+- final_decision: string containing the final decision (shortlist, consider, reject).
+
+Additionally, include legacy keys for compatibility if possible:
+- key_strengths
+- skill_gaps
 
 Rules:
 - Be concise and specific.
 - Use the candidate's resume claims and the job requirements.
 - If uncertain, mention realistic gaps and ask practical questions.
+- Return valid JSON only, with all required keys present.
 """
 
     async def _call_llm(self, prompt: str) -> str:
@@ -82,32 +112,77 @@ Rules:
     async def _call_gemini(self, prompt: str) -> str:
         if not os.getenv("GEMINI_API_KEY"):
             raise RuntimeError("GEMINI_API_KEY is not set")
+        model = os.getenv("GEMINI_MODEL", "gemini-1.5-mini")
+        start = __import__("time").perf_counter()
 
         try:
-            import google.generativeai as genai
+            import google.genai as genai
         except Exception as exc:  # pragma: no cover
-            raise RuntimeError("google-generativeai is not installed") from exc
+            raise RuntimeError("google.genai is not installed") from exc
 
-        genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
-        model = genai.GenerativeModel("gemini-1.5-flash")
-        response = model.generate_content(prompt)
-        return getattr(response, "text", "")
+        try:
+            text = ""
+            # Preferred modern client interface
+            if hasattr(genai, "Client"):
+                client = genai.Client()
+                if hasattr(client, "responses"):
+                    resp = client.responses.create(model=model, input=prompt)
+                    text = getattr(resp, "output_text", None) or getattr(resp, "text", None) or str(resp)
+                elif hasattr(client, "generate_text"):
+                    resp = client.generate_text(model=model, prompt=prompt)
+                    text = getattr(resp, "text", None) or str(resp)
+
+            # Fallback interfaces
+            if not text and hasattr(genai, "generate_text"):
+                try:
+                    resp = genai.generate_text(model=model, prompt=prompt)
+                    text = getattr(resp, "text", None) or str(resp)
+                except Exception:
+                    text = ""
+
+            if not text and hasattr(genai, "TextGeneration"):
+                try:
+                    tg = genai.TextGeneration()
+                    resp = tg.generate(model=model, prompt=prompt)
+                    text = getattr(resp, "text", None) or str(resp)
+                except Exception:
+                    text = ""
+
+            elapsed = __import__("time").perf_counter() - start
+            self.logger.info("Explainer: Gemini call finished; model=%s prompt_size=%s response_time=%.3fs", model, len(prompt), elapsed)
+
+            if not text:
+                raise RuntimeError("Gemini returned empty response")
+            return text
+        except Exception as exc:
+            elapsed = __import__("time").perf_counter() - start
+            self.logger.warning("Explainer: Gemini provider error model=%s error=%s response_time=%.3fs", model, exc, elapsed)
+            raise
 
     async def _call_openai(self, prompt: str) -> str:
         if not os.getenv("OPENAI_API_KEY"):
             raise RuntimeError("OPENAI_API_KEY is not set")
         if openai is None:
             raise RuntimeError("openai package is not installed")
-
+        model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        start = __import__("time").perf_counter()
         client = openai.AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        response = await client.responses.create(
-            model="gpt-4o-mini",
-            input=prompt,
-            temperature=0.2,
-        )
-        return response.output_text
+        try:
+            self.logger.info("Explainer: OpenAI call started; model=%s prompt_size=%s", model, len(prompt))
+            response = await client.responses.create(
+                model=model,
+                input=prompt,
+                temperature=0.2,
+            )
+            elapsed = __import__("time").perf_counter() - start
+            self.logger.info("Explainer: OpenAI call finished; model=%s response_time=%.3fs", model, elapsed)
+            return getattr(response, "output_text", getattr(response, "text", ""))
+        except Exception as exc:
+            elapsed = __import__("time").perf_counter() - start
+            self.logger.warning("Explainer: OpenAI provider error model=%s error=%s response_time=%.3fs", model, exc, elapsed)
+            raise
 
-    def _parse_response(self, response: str) -> Optional[dict]:
+    def _parse_response(self, response: str, candidate_data: dict, job_requirements: dict) -> Optional[dict]:
         if not response:
             return None
 
@@ -115,23 +190,77 @@ Rules:
         if text.startswith("```json"):
             text = text[len("```json"):]
         if text.startswith("```"):
-            text = text[:-3].strip() if text.endswith("```") else text.strip()
+            text = text[3:]
         if text.endswith("```"):
-            text = text[:-3].strip()
+            text = text[:-3]
 
+        text = text.strip()
+
+        payload = None
         try:
             payload = json.loads(text)
-        except json.JSONDecodeError:
-            return None
+        except Exception:
+            payload = None
 
-        if not isinstance(payload, dict):
-            return None
+        if isinstance(payload, dict):
+            return self._coerce_explanation_payload(payload)
+
+        # try to extract json blob inside text
+        try:
+            s = text.find("{")
+            e = text.rfind("}")
+            if s != -1 and e != -1 and e > s:
+                maybe = text[s:e+1]
+                payload = json.loads(maybe)
+                if isinstance(payload, dict):
+                    return self._coerce_explanation_payload(payload)
+        except Exception:
+            pass
+
+        return self._fallback_structured_response(candidate_data, job_requirements)
+
+    def _coerce_explanation_payload(self, payload: dict) -> dict:
+        explanation = {
+            "executive_summary": self._coerce_string(payload.get("executive_summary")) or "No executive summary provided.",
+            "match_score": float(payload.get("match_score", payload.get("score", 0.0))) if payload.get("match_score") is not None or payload.get("score") is not None else 0.0,
+            "why_selected": self._coerce_list(payload.get("why_selected") or payload.get("why_the_candidate_was_selected"), 1),
+            "why_deducted": self._coerce_list(payload.get("why_deducted") or payload.get("deductions"), 0),
+            "technical_strengths": self._coerce_list(payload.get("technical_strengths") or payload.get("key_strengths"), 0),
+            "weaknesses": self._coerce_list(payload.get("weaknesses"), 0),
+            "missing_skills": self._coerce_list(payload.get("missing_skills") or payload.get("skill_gaps"), 0),
+            "hiring_recommendation": self._coerce_string(payload.get("hiring_recommendation") or payload.get("recommendation")) or "Needs review",
+            "confidence_score": float(payload.get("confidence_score", payload.get("confidence", 0.0))) if payload.get("confidence_score") is not None or payload.get("confidence") is not None else 0.0,
+            "interview_questions": self._coerce_list(payload.get("interview_questions"), 3),
+            "final_decision": self._coerce_string(payload.get("final_decision") or payload.get("decision")) or "undecided",
+        }
+
+        # Preserve legacy dashboard-compatible fields
+        explanation["key_strengths"] = explanation["technical_strengths"]
+        explanation["skill_gaps"] = explanation["missing_skills"]
+        return explanation
+
+    def _fallback_structured_response(self, candidate_data: dict, job_requirements: dict) -> dict:
+        candidate_name = candidate_data.get("name") or "The candidate"
+        required_skills = [s.lower() for s in (job_requirements.get("required_skills") or [])]
+        skills = [s.lower() for s in (candidate_data.get("skills") or [])]
+        matched = [s for s in required_skills if any(s in ks for ks in skills)]
+        missing = [s for s in required_skills if s not in matched]
+        score = round(min(100.0, max(0.0, (len(matched) / max(1, len(required_skills))) * 100.0)), 2) if required_skills else 0.0
 
         return {
-            "executive_summary": self._coerce_string(payload.get("executive_summary")) or "Candidate appears to be a strong fit for the role.",
-            "key_strengths": self._coerce_list(payload.get("key_strengths"), 3),
-            "skill_gaps": self._coerce_list(payload.get("skill_gaps"), 0),
-            "interview_questions": self._coerce_list(payload.get("interview_questions"), 3),
+            "executive_summary": f"{candidate_name} matches {len(matched)}/{len(required_skills)} required skills.",
+            "match_score": score,
+            "why_selected": matched[:3] or ["Relevant experience"],
+            "why_deducted": missing[:3] or ["Missing role-specific skills"],
+            "technical_strengths": matched[:5],
+            "key_strengths": matched[:5],
+            "weaknesses": missing[:3],
+            "missing_skills": missing,
+            "skill_gaps": missing,
+            "hiring_recommendation": "consider" if score >= 50 else "reject",
+            "confidence_score": round(0.6 + min(0.4, score / 100.0), 2),
+            "interview_questions": [f"Please describe your experience with {s}." for s in (matched[:2] or ["the core requirements"])],
+            "final_decision": "shortlist" if score >= 75 else ("consider" if score >= 50 else "reject"),
         }
 
     def _fallback_response(self, candidate_data: dict, job_requirements: dict) -> dict:
