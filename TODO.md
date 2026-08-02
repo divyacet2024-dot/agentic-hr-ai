@@ -29,3 +29,27 @@
 - [x] Clean up temp test file and stale package-lock.json
 - [x] Summarize every file changed and purpose of each change
 
+---
+
+# Phase 3 — Workflow Progress & HR Confirmation Gate
+
+## Steps
+
+- [x] Analyze existing workflow implementation (SSE endpoint, WorkflowManager, WorkflowProgress)
+- [x] Confirm existing architecture supports Phase 3 requirements
+- [x] Create `backend/services/workflow_manager.py` (WorkflowStage enum, WorkflowState, SSE event emitters)
+- [x] Update `backend/api/recruitment.py` SSE endpoint to emit Phase 3 specified event types:
+  - understanding_requirements
+  - searching_applicants
+  - matching_resumes
+  - ranking_candidates
+  - explaining_candidate_selection
+  - shortlisted_candidates_ready
+  - waiting_for_hr_confirmation
+- [x] Verify workflow pauses after shortlist for HR confirmation
+- [x] Verify no automatic interview scheduling before confirmation
+- [x] Run backend tests — 7 passed (2 pre-existing fixture errors unchanged)
+- [x] Verify all existing APIs remain functional
+- [x] No changes to frontend (existing WorkflowManager.ts and WorkflowProgress.tsx already compatible)
+- [x] Summarize every file changed and purpose of each change
+
