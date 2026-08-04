@@ -1,13 +1,29 @@
 from __future__ import annotations
 
 import os
-import smtplib
-from email.message import EmailMessage
+import sys
+from pathlib import Path
 from typing import List
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+BACKEND_DIR = PROJECT_ROOT / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from mcp.tools import send_email_tool
 
 
 class EmailSchedulerAgent:
-    """Send HTML interview scheduling emails using SMTP."""
+    """Send HTML interview scheduling emails.
+
+    Phase 6: Email delivery is routed through the Email MCP server via
+    `send_email_tool`. SMTP credentials are now handled by the MCP email
+    provider (single source of truth); this agent no longer talks to SMTP
+    directly. The public interface is unchanged.
+    """
 
     def __init__(self) -> None:
         self.smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
@@ -27,28 +43,27 @@ class EmailSchedulerAgent:
         if not candidate_emails:
             return
 
-        if not self.smtp_username or not self.smtp_password:
-            raise RuntimeError("SMTP credentials are not configured.")
+        subject = f"Interview Invitation for {job_title}"
+        body = self._build_message_body(interview_date, interview_time, meeting_link, job_title)
+        recipients = [email for email in candidate_emails if email]
 
-        message = self._build_message(interview_date, interview_time, meeting_link, job_title)
+        if not recipients:
+            return
 
-        with smtplib.SMTP(self.smtp_host, self.smtp_port) as smtp:
-            smtp.starttls()
-            smtp.login(self.smtp_username, self.smtp_password)
-            for email in candidate_emails:
-                if not email:
-                    continue
-                msg = message
-                msg["To"] = email
-                smtp.send_message(msg)
+        # Route through the Email MCP server (with fallback to local provider).
+        result = send_email_tool(to=recipients, subject=subject, body=body)
+        if not result.get("success"):
+            raise RuntimeError(result.get("response", {}).get("error", "Email send failed."))
 
-    def _build_message(self, interview_date: str, interview_time: str, meeting_link: str, job_title: str) -> EmailMessage:
-        email = EmailMessage()
-        email["Subject"] = f"Interview Invitation for {job_title}"
-        email["From"] = self.from_address
-        email.set_content("Your interview invitation is ready. Please view the HTML version of this email.", subtype="plain")
-
-        html_body = f"""
+    def _build_message_body(
+        self,
+        interview_date: str,
+        interview_time: str,
+        meeting_link: str,
+        job_title: str,
+    ) -> str:
+        """Build the HTML email body for the interview invitation."""
+        return f"""
         <html>
           <body style="font-family: Arial, sans-serif; background-color:#f8fafc; padding:24px;">
             <div style="max-width:640px; margin:auto; background:#ffffff; border-radius:12px; overflow:hidden; box-shadow:0 4px 12px rgba(0,0,0,0.08);">
@@ -72,5 +87,3 @@ class EmailSchedulerAgent:
           </body>
         </html>
         """
-        email.set_content(html_body, subtype="html")
-        return email

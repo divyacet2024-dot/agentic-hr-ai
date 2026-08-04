@@ -4,12 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ChatMessage from './ChatMessage';
 import HiringPlanCard from './HiringPlanCard';
 import PlanTimeline from './PlanTimeline';
-import { ConversationManager } from '../conversation/ConversationManager';
+import VoiceAssistantWidget from './VoiceAssistantWidget';
+import { ConversationManager, ManagerTurn } from '../conversation/ConversationManager';
 import { ConversationStage } from '../conversation/ConversationManager';
 import { IntentType } from '../conversation/IntentDetector';
 import { HiringEntities } from '../conversation/EntityExtractor';
 import { workflowManager, WorkflowState } from '../conversation/WorkflowManager';
 import WorkflowProgress from './WorkflowProgress';
+import { VoiceConversationController } from '../voice/VoiceConversationController';
+import { voiceManager } from '../voice/VoiceManager';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -40,12 +43,14 @@ const deriveSkillsFromRole = (role: string): string[] => {
   return [role];
 };
 
-const defaultAssistantIntro = {
-  role: 'assistant' as const,
+type ChatMessageItem = { role: 'assistant' | 'user'; text: string };
+
+const defaultAssistantIntro: ChatMessageItem = {
+  role: 'assistant',
   text: 'Hello Priya 👋\n\nI am RecruitAI.\n\nHow can I help you today?',
 };
 
-const initialMessages = [defaultAssistantIntro];
+const initialMessages: ChatMessageItem[] = [defaultAssistantIntro];
 
 export default function ConversationDashboard() {
   // Single manager instance reused for the lifetime of the component.
@@ -55,7 +60,15 @@ export default function ConversationDashboard() {
   }
   const manager = managerRef.current;
 
-  const [messages, setMessages] = useState(initialMessages);
+  // Voice controller created once, reusing the SAME ConversationManager so
+  // voice and text share the exact same conversation state.
+  const voiceControllerRef = useRef<VoiceConversationController | null>(null);
+  if (!voiceControllerRef.current) {
+    voiceControllerRef.current = new VoiceConversationController(manager, voiceManager);
+  }
+  const voiceController = voiceControllerRef.current;
+
+  const [messages, setMessages] = useState<ChatMessageItem[]>(initialMessages);
   const [inputValue, setInputValue] = useState('');
   const [isPlanning, setIsPlanning] = useState(false);
   const [planStep, setPlanStep] = useState(0);
@@ -79,11 +92,11 @@ export default function ConversationDashboard() {
     return planStep > 0 || isPlanning;
   }, [isPlanning, planStep]);
 
-  const addMessage = (message: { role: 'assistant' | 'user'; text: string }) => {
+  const addMessage = (message: ChatMessageItem) => {
     setMessages((prev) => [...prev, message]);
   };
 
-  const syncHiringData = (memory: typeof hiringData) => {
+  const syncHiringData = (memory: HiringEntities) => {
     setHiringData({
       role: memory.role ?? '',
       experience: memory.experience ?? '',
@@ -93,6 +106,91 @@ export default function ConversationDashboard() {
       workMode: memory.workMode ?? '',
     });
   };
+
+  const startWorkflow = useCallback(async (memory: HiringEntities) => {
+    const role = memory.role ?? 'Software Engineer';
+    const skills = deriveSkillsFromRole(role);
+    await workflowManager.startWorkflow(API_BASE_URL, {
+      job_role: role,
+      required_skills: skills,
+      minimum_cgpa: memory.cgpa ? Number(memory.cgpa) : undefined,
+      education: '',
+      location: memory.location ?? '',
+      experience: memory.experience ?? '',
+    });
+  }, []);
+
+  const startPlanningSequence = useCallback(
+    (userText: string) => {
+      setIsPlanning(true);
+      setPlanStep(0);
+      addMessage({ role: 'assistant', text: 'Thinking...' });
+      setTimeout(() => {
+        addMessage({ role: 'assistant', text: 'Intent detected:\nHiring Request' });
+        setPlanStep(1);
+        setTimeout(() => {
+          addMessage({ role: 'assistant', text: 'Planning recruitment workflow...' });
+          setTimeout(() => {
+            setPlanStep(2);
+            // Re-run the last message so the manager emits the first question.
+            const turn = manager.process(userText);
+            syncHiringData(turn.memory);
+            addMessage({ role: 'assistant', text: turn.text });
+          }, 900);
+        }, 900);
+      }, 900);
+    },
+    [manager]
+  );
+
+  // Shared turn application used by BOTH text and voice so they follow the
+  // exact same pipeline (no duplicate business logic).
+  const applyTurn = useCallback(
+    (turn: ManagerTurn, userText: string) => {
+      syncHiringData(turn.memory);
+
+      // Start the planning sequence when a recruitment request begins.
+      if (!activeRequest && turn.intent === IntentType.RECRUIT) {
+        startPlanningSequence(userText);
+        return;
+      }
+
+      // While collecting a hiring brief, drive the workflow forward.
+      if (turn.stage === ConversationStage.COLLECTING) {
+        setPlanStep(2);
+        addMessage({ role: 'assistant', text: turn.text });
+        return;
+      }
+
+      // When the brief completes, show the plan card and start the workflow.
+      if (turn.isComplete && turn.intent === IntentType.RECRUIT) {
+        setIsPlanReady(true);
+        setPlanStep(3);
+        addMessage({ role: 'assistant', text: turn.text });
+        void startWorkflow(turn.memory);
+        return;
+      }
+
+      // Greeting / other intents.
+      addMessage({ role: 'assistant', text: turn.text });
+    },
+    [activeRequest, startWorkflow, startPlanningSequence]
+  );
+
+  // Wire voice turns through the SAME pipeline as typed text.
+  // The controller already runs manager.process() and emits the turn, so we
+  // only drive the UI here (no re-processing, no duplicate business logic).
+  useEffect(() => {
+    const unsubTurn = voiceController.onTurn((turn, transcript) => {
+      if (transcript) {
+        addMessage({ role: 'user', text: transcript });
+      }
+      applyTurn(turn, transcript);
+    });
+    return () => {
+      unsubTurn();
+    };
+  }, [voiceController, applyTurn]);
 
   const handleUserSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -104,47 +202,7 @@ export default function ConversationDashboard() {
 
     // Run the full conversation pipeline through the manager.
     const turn = manager.process(trimmed);
-
-    // Sync the hiring brief card whenever we have memory.
-    syncHiringData(turn.memory);
-
-    // Start the planning sequence when a recruitment request begins.
-    if (!activeRequest && turn.intent === IntentType.RECRUIT) {
-      startPlanningSequence(trimmed);
-      return;
-    }
-
-    // While collecting a hiring brief, drive the workflow forward.
-    if (turn.stage === ConversationStage.COLLECTING) {
-      setPlanStep(2);
-      addMessage({ role: 'assistant', text: turn.text });
-      return;
-    }
-
-    // When the brief completes, show the plan card and start the workflow.
-    if (turn.isComplete && turn.intent === IntentType.RECRUIT) {
-      setIsPlanReady(true);
-      setPlanStep(3);
-      addMessage({ role: 'assistant', text: turn.text });
-      void startWorkflow(turn.memory);
-      return;
-    }
-
-    // Greeting / other intents.
-    addMessage({ role: 'assistant', text: turn.text });
-  };
-
-  const startWorkflow = async (memory: HiringEntities) => {
-    const role = memory.role ?? hiringData.role ?? 'Software Engineer';
-    const skills = deriveSkillsFromRole(role);
-    await workflowManager.startWorkflow(API_BASE_URL, {
-      job_role: role,
-      required_skills: skills,
-      minimum_cgpa: memory.cgpa ? Number(memory.cgpa) : undefined,
-      education: '',
-      location: memory.location ?? '',
-      experience: memory.experience ?? '',
-    });
+    applyTurn(turn, trimmed);
   };
 
   const handleConfirmWorkflow = useCallback(
@@ -167,26 +225,6 @@ export default function ConversationDashboard() {
     setPlanStep(0);
   }, []);
 
-  const startPlanningSequence = (userText: string) => {
-    setIsPlanning(true);
-    setPlanStep(0);
-    addMessage({ role: 'assistant', text: 'Thinking...' });
-    setTimeout(() => {
-      addMessage({ role: 'assistant', text: 'Intent detected:\nHiring Request' });
-      setPlanStep(1);
-      setTimeout(() => {
-        addMessage({ role: 'assistant', text: 'Planning recruitment workflow...' });
-        setTimeout(() => {
-          setPlanStep(2);
-          // Re-run the last message so the manager emits the first question.
-          const turn = manager.process(userText);
-          syncHiringData(turn.memory);
-          addMessage({ role: 'assistant', text: turn.text });
-        }, 900);
-      }, 900);
-    }, 900);
-  };
-
   const completePlanPreparation = () => {
     setPlanStep(3);
     setIsPlanReady(true);
@@ -206,11 +244,16 @@ export default function ConversationDashboard() {
               </p>
             </div>
             <div className="inline-flex items-center gap-3 rounded-3xl border border-white/10 bg-slate-950/70 px-5 py-4 text-sm text-slate-200 shadow-inner">
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-300">Chat</span>
-              Frontend only
+              <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-300">Voice</span>
+              Voice Enabled
             </div>
           </div>
         </header>
+
+        {/* Voice Assistant Widget - Integrated into the header area */}
+        <div className="rounded-[2rem] border border-white/10 bg-slate-900/80 p-4 shadow-glow backdrop-blur-xl">
+          <VoiceAssistantWidget controller={voiceController} />
+        </div>
 
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
           <section className="space-y-6">
@@ -229,7 +272,7 @@ export default function ConversationDashboard() {
                   id="chat-input"
                   value={inputValue}
                   onChange={(event) => setInputValue(event.target.value)}
-                  placeholder={activeRequest ? 'Answer the prompt or add context...' : 'Ask RecruitAI about hiring or recruiting...' }
+                  placeholder={activeRequest ? 'Answer the prompt or add context...' : 'Ask RecruitAI about hiring or recruiting...'}
                   className="min-h-[52px] flex-1 rounded-3xl border border-white/10 bg-slate-950/80 px-5 py-4 text-sm text-slate-100 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20"
                 />
                 <button
@@ -279,4 +322,3 @@ export default function ConversationDashboard() {
     </div>
   );
 }
-

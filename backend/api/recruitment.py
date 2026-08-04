@@ -355,6 +355,11 @@ def _sse_event(event: str, data: Any) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
+def _sse_heartbeat() -> str:
+    """Format an SSE heartbeat comment to keep connection alive."""
+    return ": heartbeat\n\n"
+
+
 async def _stream_recruit_workflow(
     requirements: Dict[str, Any],
     action_request: StreamActionRequest,
@@ -432,7 +437,15 @@ async def _stream_recruit_workflow(
 
         # Phase 2 runs ONLY after HR confirms (action == 'confirm')
         if action_request.action != "confirm":
-            yield _sse_event("done", {"message": "Workflow completed at shortlist stage. No post-shortlist actions executed."})
+            # Send periodic heartbeats to keep connection alive while waiting for HR confirmation
+            # The frontend will reconnect with action='confirm' when HR approves
+            heartbeat_count = 0
+            max_heartbeats = 180  # Wait up to 30 minutes (180 * 10 seconds)
+            while heartbeat_count < max_heartbeats:
+                yield _sse_heartbeat()
+                await asyncio.sleep(10)
+                heartbeat_count += 1
+            yield _sse_event("done", {"message": "Workflow timed out waiting for HR confirmation. Please restart."})
             return
 
         # 7. Schedule interviews

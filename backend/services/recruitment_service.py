@@ -14,7 +14,9 @@ from agents.hr_requirement_agent import HRRequirementAgent
 from agents.matching_agent import MatchingAgent
 from agents.parser_agent import ResumeParserAgent
 from agents.ranking_agent import RankingAgent
+from agents.semantic_ranking_agent import SemanticRankingAgent
 from app.agents.explainer_agent import CandidateExplainerAgent
+from config import ai_scoring_config
 
 try:
     from services.e2ee_service import e2ee_service, PIIToken
@@ -45,6 +47,7 @@ class RecruitmentService:
         self.matching_agent = MatchingAgent()
         self.ranking_agent = RankingAgent(logger=self.logger)
         self.explainer_agent = CandidateExplainerAgent(logger=self.logger)
+        self.semantic_agent = SemanticRankingAgent(logger=self.logger)
         self._all_tokens: Dict[str, Any] = {}
 
     def process_recruitment(self, requirements: Dict[str, Any], resume_folder: str) -> Dict[str, Any]:
@@ -66,6 +69,7 @@ class RecruitmentService:
             resume_dir = Path(resume_folder)
             resume_files = self._iter_resume_files(resume_dir)
 
+            parsed_candidates: List[Dict[str, Any]] = []
             matched_candidates: List[Dict[str, Any]] = []
             self.logger.info("START Parser")
             for resume_path in resume_files:
@@ -75,6 +79,7 @@ class RecruitmentService:
                         self.logger.warning("Parsed resume returned no candidate data for %s", resume_path)
                         continue
 
+                    parsed_candidates.append(parsed_candidate)
                     match_result = self.matching_agent.match_candidate(parsed_candidate, standardized_requirements)
                     matched_candidates.append(match_result)
                 except Exception as exc:
@@ -87,7 +92,12 @@ class RecruitmentService:
             self.logger.info("END Matching | matched_candidates=%s", len(matched_candidates))
 
             self.logger.info("START Ranking")
-            ranking_result = self.ranking_agent.rank_candidates(matched_candidates)
+            if ai_scoring_config.enable_semantic_ranking and parsed_candidates:
+                # Phase 4: AI semantic ranking (shared service, feature-flagged).
+                ranking_result = self.semantic_agent.rank(parsed_candidates, standardized_requirements)
+                self.logger.info("Semantic ranking used (provider=%s)", ai_scoring_config.resolve_provider())
+            else:
+                ranking_result = self.ranking_agent.rank_candidates(matched_candidates)
             ranked_candidates = ranking_result.get("ranked_candidates", [])
             self.logger.info("END Ranking | ranked_candidates=%s", len(ranked_candidates))
 
@@ -262,3 +272,4 @@ class RecruitmentService:
         if value is None:
             return None
         return str(value)
+

@@ -28,7 +28,7 @@ export default function WorkflowProgress({ onConfirm, onReset, jobTitle }: Workf
     return unsub;
   }, []);
 
-  const statusIcon = (status: WorkflowStepStatus) => {
+const statusIcon = (status: WorkflowStepStatus, stepIndex: number) => {
     switch (status) {
       case 'done':
         return (
@@ -58,7 +58,7 @@ export default function WorkflowProgress({ onConfirm, onReset, jobTitle }: Workf
       default:
         return (
           <span className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-800 text-slate-500">
-            <span className="text-xs font-semibold">{step.index}</span>
+            <span className="text-xs font-semibold">{stepIndex}</span>
           </span>
         );
     }
@@ -83,6 +83,8 @@ export default function WorkflowProgress({ onConfirm, onReset, jobTitle }: Workf
         return 'Running autonomous recruitment workflow...';
       case 'shortlist_ready':
         return `Shortlist ready — ${state.shortlist?.eligible_candidates ?? 0} eligible candidates found. Review and confirm below.`;
+      case 'awaiting_confirmation':
+        return `⏸ Workflow paused — ${state.shortlist?.eligible_candidates ?? 0} candidates shortlisted. Awaiting HR confirmation to proceed.`;
       case 'post_shortlist_running':
         return 'Executing post-shortlist actions...';
       case 'completed':
@@ -126,8 +128,8 @@ export default function WorkflowProgress({ onConfirm, onReset, jobTitle }: Workf
                 : 'border-white/5 bg-slate-950/50'
             }`}
           >
-            <div className="flex items-center gap-3">
-              {statusIcon(step.status)}
+<div className="flex items-center gap-3">
+              {statusIcon(step.status, step.index)}
               <div>
                 <p className={`text-sm font-medium ${
                   step.status === 'done' ? 'text-emerald-200' :
@@ -149,7 +151,7 @@ export default function WorkflowProgress({ onConfirm, onReset, jobTitle }: Workf
       </div>
 
       {/* Confirmation gate */}
-      {state.phase === 'shortlist_ready' && (
+      {(state.phase === 'shortlist_ready' || state.phase === 'awaiting_confirmation') && (
         <div className="mt-6 space-y-4 rounded-3xl border border-indigo-500/20 bg-indigo-500/5 p-5">
           <p className="text-sm font-semibold text-indigo-200">Confirm post-shortlist actions</p>
           <p className="text-xs leading-6 text-slate-400">

@@ -1,3 +1,5 @@
+import Link from 'next/link';
+
 const kpis = [
   { label: 'Candidates processed', value: '324', delta: '+18%' },
   { label: 'Shortlisted', value: '86', delta: '+14%' },
@@ -30,9 +32,18 @@ export default function DashboardShell() {
                 A polished dashboard shell optimized for recruiter workflows, candidate visibility, and AI-driven hiring decisions.
               </p>
             </div>
-            <div className="inline-flex items-center gap-3 rounded-3xl border border-white/10 bg-slate-950/70 px-5 py-4 text-sm text-slate-200 shadow-inner">
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-300">HR</span>
-              Active workspace
+<div className="flex items-center gap-3">
+              <Link
+                href="/analytics"
+                className="inline-flex items-center gap-3 rounded-3xl border border-white/10 bg-slate-950/70 px-5 py-4 text-sm text-slate-200 shadow-inner transition hover:border-indigo-400/40 hover:text-white"
+              >
+                <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-300">📊</span>
+                Analytics
+              </Link>
+              <div className="inline-flex items-center gap-3 rounded-3xl border border-white/10 bg-slate-950/70 px-5 py-4 text-sm text-slate-200 shadow-inner">
+                <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-300">HR</span>
+                Active workspace
+              </div>
             </div>
           </div>
         </header>

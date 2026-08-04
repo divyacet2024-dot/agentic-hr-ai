@@ -1,24 +1,193 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import Any, Dict, List, Optional
 
 
 class MatchingAgent:
-    """Compare a parsed candidate profile against HR requirements and compute a weighted compatibility score."""
+    """Compare a parsed candidate profile against HR requirements and compute a weighted compatibility score.
+    
+    Supports two modes:
+    - V1 (Default): Deterministic keyword-based matching (legacy)
+    - V2 (Feature-flagged): 3-Agent Debate powered by Gemini AI
+    """
 
     def __init__(self, logger: Optional[logging.Logger] = None) -> None:
         self.logger = logger or logging.getLogger(__name__)
+        self.use_agentic_v2 = os.getenv("ENABLE_AGENTIC_V2", "false").lower() == "true"
+        
+        # Lazy load AgenticOrchestrator only when feature flag is enabled
+        self._agentic_ai = None
+        if self.use_agentic_v2:
+            try:
+                from agents.agentic_orchestrator import AgenticOrchestrator
+                self._agentic_ai = AgenticOrchestrator()
+                self.logger.info("Agentic V2 matching enabled")
+            except Exception as e:
+                self.logger.warning(f"Failed to initialize AgenticOrchestrator: {e}. Falling back to V1.")
+                self.use_agentic_v2 = False
 
     def match_candidate(self, candidate: Dict[str, Any], requirements: Dict[str, Any]) -> Dict[str, Any]:
-        """Return a structured match result for a single candidate and requirement set."""
+        """Return a structured match result for a single candidate and requirement set.
+        
+        Uses V1 (keyword-based) by default, or V2 (3-Agent Debate AI) when ENABLE_AGENTIC_V2=true.
+        """
         if not isinstance(candidate, dict):
             raise TypeError("Candidate must be a dictionary.")
         if not isinstance(requirements, dict):
             raise TypeError("Requirements must be a dictionary.")
 
         candidate_name = self._normalize_text(candidate.get("name")) or "Unknown"
+        candidate_skills = self._normalize_skills(candidate.get("skills"))
+        required_skills = self._normalize_skills(requirements.get("required_skills"))
+        candidate_cgpa = self._to_float(candidate.get("cgpa"))
+        minimum_cgpa = self._to_float(requirements.get("minimum_cgpa"))
+        candidate_education = self._normalize_text(candidate.get("education"))
+        required_education = self._normalize_text(requirements.get("education"))
+        candidate_location = self._normalize_text(candidate.get("location"))
+        required_location = self._normalize_text(requirements.get("location"))
+        candidate_experience = self._normalize_text(candidate.get("experience"))
+        required_experience = self._normalize_text(requirements.get("experience"))
+        candidate_projects = candidate.get("projects") or []
+
+        # Prepare job criteria for Agentic V2
+        job_criteria = {
+            "job_role": requirements.get("job_role", ""),
+            "required_skills": required_skills,
+            "minimum_cgpa": minimum_cgpa,
+            "education": required_education,
+            "location": required_location,
+            "experience": required_experience,
+        }
+
+        # === AGENTIC V2 vs V1 MATCHING ===
+        use_agentic = self.use_agentic_v2 and self._agentic_ai is not None
+        
+        # Initialize V1 defaults
+        score = 0.0
+        explanation = ""
+        missing = []
+        questions = []
+        bias_flag = False
+
+        if use_agentic:
+            # INSIDE the rank_candidates loop (for each resume)
+            # ADD THIS BLOCK exactly where you currently calculate the match score
+            try:
+                # Anonymize PII for the AI (simple version - replace with proper anonymization if needed)
+                anonymized_candidate = {
+                    "skills": candidate_skills,
+                    "education": candidate_education,
+                    "experience": candidate_experience,
+                    "projects": [str(p) for p in candidate_projects] if candidate_projects else [],
+                    "location": candidate_location,
+                }
+                ai_insight = self._agentic_ai.run_debate(anonymized_candidate, job_criteria)
+                
+                score = ai_insight.get('final_match_score', 50)
+                explanation = ai_insight.get('rationale_summary', 'Agentic analysis complete.')
+                missing = ai_insight.get('critical_missing_skills', [])
+                questions = ai_insight.get('custom_interview_questions', [])
+                bias_flag = ai_insight.get('bias_alert', False)
+                self.logger.info(f"Agentic V2 analysis for {candidate_name}: score={score}, bias_alert={bias_flag}")
+            except Exception as e:
+                # CRITICAL: If new AI fails, silently fallback to OLD logic
+                self.logger.warning(f"Agentic V2 failed for {candidate_name}, falling back to legacy. Error: {e}")
+                score, explanation, missing = self._legacy_keyword_matcher(candidate, requirements)
+                questions = []
+                bias_flag = False
+        else:
+            # This is your ORIGINAL working code path. Keep it exactly as is.
+            score, explanation, missing = self._legacy_keyword_matcher(candidate, requirements)
+            questions = []
+            bias_flag = False
+
+        # Compute V1 metrics for backward compatibility
+        matched_skills = self._find_matched_skills(required_skills, candidate_skills)
+        v1_missing_skills = [skill for skill in required_skills if skill not in matched_skills]
+        
+        skills_score = self._score_skills(required_skills, matched_skills)
+        education_score = self._score_education(candidate_education, required_education)
+        cgpa_score = self._score_cgpa(candidate_cgpa, minimum_cgpa)
+        experience_projects_score = self._score_experience_and_projects(candidate_experience, candidate_projects, required_experience)
+        location_score = self._score_location(candidate_location, required_location)
+
+        v1_overall_score = round(
+            (skills_score * 0.40)
+            + (((education_score + cgpa_score) / 2) * 0.30)
+            + (experience_projects_score * 0.20)
+            + (location_score * 0.10),
+            2,
+        )
+        eligible = v1_overall_score >= 50.0
+
+        remarks = explanation if use_agentic else self._generate_remarks(v1_overall_score, eligible)
+        
+        # Use V1 score for sorting, but V2 score can be stored separately
+        final_score = v1_overall_score  # Keep V1 score for backward compatibility in sorting
+
+        self.logger.info(
+            "Resume scoring breakdown for %s | Skills: %.2f | CGPA: %.2f | Experience/Projects: %.2f | Location: %.2f | Final weighted score: %.2f | Eligible: %s | Remarks: %s | Mode: %s",
+            candidate_name,
+            skills_score,
+            cgpa_score,
+            experience_projects_score,
+            location_score,
+            final_score,
+            eligible,
+            remarks,
+            "V2-Agentic" if use_agentic else "V1-Legacy",
+        )
+
+        # Append to ranked_list with the new fields
+        return {
+            "candidate_name": candidate_name,
+            "score": final_score,
+            "matched_skills": matched_skills,
+            "missing_skills": missing if use_agentic else v1_missing_skills,
+            "eligible": eligible,
+            "remarks": remarks,
+            # New V2 fields
+            "custom_questions": questions,
+            "bias_audit_triggered": bias_flag,
+            "agentic_score": score if use_agentic else None,
+            "matching_mode": "V2-Agentic" if use_agentic else "V1-Legacy",
+        }
+
+    def score_components(self, candidate: Dict[str, Any], requirements: Dict[str, Any]) -> Dict[str, float]:
+        """Return reusable 0-100 component scores for AI scoring (Phase 4).
+
+        Exposes the existing rule-based component scorers (skills, education,
+        CGPA, experience) so the semantic `AIScoringService` can compose them
+        without duplicating logic (Open/Closed Principle). The output uses the
+        exact keys expected by `AIScoringService.compute()`.
+        """
+        required_skills = self._normalize_skills(requirements.get("required_skills"))
+        matched_skills = self._find_matched_skills(
+            required_skills,
+            self._normalize_skills(candidate.get("skills")),
+        )
+        return {
+            "skills": self._score_skills(required_skills, matched_skills),
+            "experience": self._score_experience_and_projects(
+                self._normalize_text(candidate.get("experience")),
+                candidate.get("projects") or [],
+                self._normalize_text(requirements.get("experience")),
+            ),
+            "education": self._score_education(
+                self._normalize_text(candidate.get("education")),
+                self._normalize_text(requirements.get("education")),
+            ),
+            "cgpa": self._score_cgpa(
+                self._to_float(candidate.get("cgpa")),
+                self._to_float(requirements.get("minimum_cgpa")),
+            ),
+        }
+
+    def _legacy_keyword_matcher(self, candidate: Dict[str, Any], requirements: Dict[str, Any]) -> tuple:
+        """Original V1 keyword-based matching logic. Returns (score, explanation, missing_skills)."""
         candidate_skills = self._normalize_skills(candidate.get("skills"))
         required_skills = self._normalize_skills(requirements.get("required_skills"))
         candidate_cgpa = self._to_float(candidate.get("cgpa"))
@@ -47,29 +216,9 @@ class MatchingAgent:
             + (location_score * 0.10),
             2,
         )
-        eligible = overall_score >= 50.0
-
-        remarks = self._generate_remarks(overall_score, eligible)
-        self.logger.info(
-            "Resume scoring breakdown for %s | Skills: %.2f | CGPA: %.2f | Experience/Projects: %.2f | Location: %.2f | Final weighted score: %.2f | Eligible: %s | Remarks: %s",
-            candidate_name,
-            skills_score,
-            cgpa_score,
-            experience_projects_score,
-            location_score,
-            overall_score,
-            eligible,
-            remarks,
-        )
-
-        return {
-            "candidate_name": candidate_name,
-            "score": overall_score,
-            "matched_skills": matched_skills,
-            "missing_skills": missing_skills,
-            "eligible": eligible,
-            "remarks": remarks,
-        }
+        
+        explanation = self._generate_remarks(overall_score, overall_score >= 50.0)
+        return overall_score, explanation, missing_skills
 
     def _normalize_skills(self, skills: Any) -> List[str]:
         if skills is None:

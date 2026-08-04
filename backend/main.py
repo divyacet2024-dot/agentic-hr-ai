@@ -19,6 +19,9 @@ from api.voice_assistant import router as voice_assistant_router
 from api.engagement import router as engagement_router
 from api.offer_ocr import router as offer_ocr_router
 from api.zero_knowledge import router as zero_knowledge_router
+from api.mcp import router as mcp_router
+from api.knowledge import router as knowledge_router
+from api.analytics import router as analytics_router
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -41,6 +44,9 @@ app.include_router(voice_assistant_router)
 app.include_router(engagement_router)
 app.include_router(offer_ocr_router)
 app.include_router(zero_knowledge_router)
+app.include_router(mcp_router)
+app.include_router(knowledge_router)
+app.include_router(analytics_router)
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
