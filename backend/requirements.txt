@@ -41,3 +41,4 @@ reportlab>=4.0,<5
 # Shared PII token store and cross-worker job locks. Optional at runtime (the app
 # degrades to in-process memory), but required for any multi-worker deployment.
 redis>=5.0.0
+httpx2
