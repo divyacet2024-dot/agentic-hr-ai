@@ -12,6 +12,7 @@
  */
 
 import { HiringEntities } from './EntityExtractor';
+import { authenticatedFetch } from '../services/authenticatedFetch';
 
 export type WorkflowStepStatus = 'pending' | 'running' | 'done' | 'error';
 
@@ -94,6 +95,7 @@ export class WorkflowManager {
   /**
    * Start the autonomous recruitment workflow via SSE streaming.
    * Calls the backend POST /api/recruit/stream endpoint.
+   * Includes reconnection logic for handling SSE disconnections.
    */
   async startWorkflow(
     apiBaseUrl: string,
@@ -104,7 +106,8 @@ export class WorkflowManager {
       education?: string;
       location?: string;
       experience?: string;
-    }
+    },
+    maxRetries: number = 3
   ): Promise<void> {
     if (this.state.phase === 'running' || this.state.phase === 'post_shortlist_running') {
       console.warn('WorkflowManager: A workflow is already in progress.');
@@ -117,100 +120,214 @@ export class WorkflowManager {
 
     this.abortController = new AbortController();
 
-    try {
-      const response = await fetch(`${apiBaseUrl}/api/recruit/stream`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          job_role: requirements.job_role,
-          required_skills: requirements.required_skills,
-          minimum_cgpa: requirements.minimum_cgpa ?? 0.0,
-          education: requirements.education ?? '',
-          location: requirements.location ?? '',
-          experience: requirements.experience ?? '',
-          action: 'initial',
-        }),
-        signal: this.abortController.signal,
-      });
+    let retryCount = 0;
+    let lastProcessedEventId = -1;
 
-      if (!response.ok) {
-        const errorBody = await response.text();
-        this.update({
-          phase: 'error',
-          error: `Workflow request failed (${response.status}): ${errorBody}`,
+    while (retryCount <= maxRetries) {
+      try {
+        const response = await authenticatedFetch(`${apiBaseUrl}/api/recruit/stream`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            job_role: requirements.job_role,
+            required_skills: requirements.required_skills,
+            minimum_cgpa: requirements.minimum_cgpa ?? 0.0,
+            education: requirements.education ?? '',
+            location: requirements.location ?? '',
+            experience: requirements.experience ?? '',
+            action: 'initial',
+            last_event_id: lastProcessedEventId, // For resumption after disconnect
+          }),
+          signal: this.abortController.signal,
         });
-        return;
-      }
 
-      const reader = response.body?.getReader();
-      if (!reader) {
-        this.update({ phase: 'error', error: 'No response body stream.' });
-        return;
-      }
+        if (!response.ok) {
+          const errorBody = await response.text();
+          this.update({
+            phase: 'error',
+            error: `Workflow request failed (${response.status}): ${errorBody}`,
+          });
+          return;
+        }
 
-      const decoder = new TextDecoder();
-      let buffer = '';
+        const reader = response.body?.getReader();
+        if (!reader) {
+          this.update({ phase: 'error', error: 'No response body stream.' });
+          return;
+        }
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let connectionLost = false;
 
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
+        while (true) {
+          try {
+            const { done, value } = await reader.read();
+            if (done) {
+              // Normal completion - check if we reached shortlist_ready
+              if (this.state.phase === 'shortlist_ready') {
+                this.update({ phase: 'awaiting_confirmation' });
+              }
+              break;
+            }
 
-        for (const line of lines) {
-          if (line.startsWith('event: ')) {
-            const eventType = line.slice(7).trim();
-            // The next line should be data: ...
-            continue;
-          }
-          if (line.startsWith('data: ')) {
-            const dataStr = line.slice(6);
-            try {
-              const data = JSON.parse(dataStr);
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
 
-              if (data.message && data.step === undefined && data.ranked_candidates === undefined) {
-                // Could be error or done message
-                if (data.message.includes('failed') || data.message.includes('error')) {
-                  this.update({ phase: 'error', error: data.message });
-                }
+            let currentEventType = '';
+            for (const line of lines) {
+              if (line.startsWith('event: ')) {
+                currentEventType = line.slice(7).trim();
+                lastProcessedEventId = this.getEventIndex(currentEventType);
                 continue;
               }
-
-              if (data.step && data.status) {
-                // Step event
-                this.updateStep(data.index, data.status);
+              if (line.startsWith('data: ')) {
+                const dataStr = line.slice(6);
+                try {
+                  const data = JSON.parse(dataStr);
+                  this.processSSEEvent(currentEventType, data);
+                } catch {
+                  // Skip malformed JSON lines
+                }
               }
-
-              if (data.ranked_candidates) {
-                // Shortlist event
-                this.update({
-                  phase: 'shortlist_ready',
-                  shortlist: {
-                    ranked_candidates: data.ranked_candidates,
-                    eligible_candidates: data.eligible_candidates ?? 0,
-                    total_resumes: data.total_resumes ?? 0,
-                  },
-                });
-              }
-            } catch {
-              // Skip malformed JSON lines
             }
+          } catch (readError) {
+            // Connection lost during read - attempt reconnection
+            connectionLost = true;
+            console.warn(`SSE connection lost. Attempting reconnection (${retryCount + 1}/${maxRetries})...`);
+            break;
           }
         }
+
+        if (!connectionLost) {
+          // Normal completion
+          break;
+        }
+
+        // Attempt reconnection
+        retryCount++;
+        if (retryCount <= maxRetries) {
+          await new Promise(resolve => setTimeout(resolve, 2000 * retryCount)); // Exponential backoff
+        }
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          this.update({ phase: 'idle', error: null });
+          return;
+        }
+        
+        retryCount++;
+        if (retryCount > maxRetries) {
+          this.update({
+            phase: 'error',
+            error: err instanceof Error ? err.message : 'Unknown workflow error',
+          });
+        } else {
+          await new Promise(resolve => setTimeout(resolve, 2000 * retryCount));
+        }
       }
-    } catch (err: unknown) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        this.update({ phase: 'idle', error: null });
-        return;
-      }
+    }
+
+    if (retryCount > maxRetries) {
       this.update({
         phase: 'error',
-        error: err instanceof Error ? err.message : 'Unknown workflow error',
+        error: `SSE connection failed after ${maxRetries} retries. Please try again.`,
       });
-    } finally {
-      this.abortController = null;
+    }
+
+    this.abortController = null;
+  }
+
+  /**
+   * Get numeric index for event type for tracking progress
+   */
+  private getEventIndex(eventType: string): number {
+    const eventMap: Record<string, number> = {
+      'understanding_requirements': 1,
+      'searching_applicants': 2,
+      'matching_resumes': 3,
+      'ranking_candidates': 4,
+      'explaining_candidate_selection': 5,
+      'shortlisted_candidates_ready': 6,
+      'waiting_for_hr_confirmation': 7,
+      'scheduling_interviews': 8,
+      'sending_emails': 9,
+      'triggering_voice_calls': 10,
+      'updating_dashboard': 11,
+      'exporting_reports': 12,
+    };
+    return eventMap[eventType] ?? -1;
+  }
+
+  /**
+   * Process incoming SSE events and update state accordingly
+   */
+  private processSSEEvent(eventType: string, data: any) {
+    // Handle Phase 3 event types
+    switch (eventType) {
+      case 'understanding_requirements':
+      case 'searching_applicants':
+      case 'matching_resumes':
+      case 'ranking_candidates':
+      case 'explaining_candidate_selection':
+        if (data.status === 'running') {
+          const stepIndex = this.getEventIndex(eventType);
+          if (stepIndex > 0) {
+            this.updateStep(stepIndex, 'running');
+          }
+        } else if (data.status === 'done') {
+          const stepIndex = this.getEventIndex(eventType);
+          if (stepIndex > 0) {
+            this.updateStep(stepIndex, 'done');
+          }
+        }
+        break;
+
+      case 'shortlisted_candidates_ready':
+        if (data.ranked_candidates) {
+          this.update({
+            phase: 'shortlist_ready',
+            shortlist: {
+              ranked_candidates: data.ranked_candidates,
+              eligible_candidates: data.eligible_candidates ?? 0,
+              total_resumes: data.total_resumes ?? 0,
+            },
+          });
+        }
+        break;
+
+      case 'waiting_for_hr_confirmation':
+        // Workflow has paused - waiting for HR confirmation
+        this.update({ phase: 'awaiting_confirmation' });
+        break;
+
+      case 'scheduling_interviews':
+      case 'sending_emails':
+      case 'triggering_voice_calls':
+      case 'updating_dashboard':
+      case 'exporting_reports':
+        if (data.status === 'running') {
+          const stepIndex = this.getEventIndex(eventType);
+          if (stepIndex > 0) {
+            this.updateStep(stepIndex, 'running');
+          }
+        } else if (data.status === 'done') {
+          const stepIndex = this.getEventIndex(eventType);
+          if (stepIndex > 0) {
+            this.updateStep(stepIndex, 'done');
+          }
+        }
+        break;
+
+      case 'done':
+        if (this.state.phase === 'shortlist_ready') {
+          this.update({ phase: 'awaiting_confirmation' });
+        }
+        break;
+
+      case 'error':
+        this.update({ phase: 'error', error: data.message || 'Unknown error' });
+        break;
     }
   }
 
@@ -252,7 +369,7 @@ export class WorkflowManager {
       // Step 7: Schedule interviews
       this.updateStep(7, 'running');
       // Using the existing backend endpoint
-      const scheduleResponse = await fetch(`${apiBaseUrl}/api/schedule-interviews`, {
+      const scheduleResponse = await authenticatedFetch(`${apiBaseUrl}/api/schedule-interviews`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -277,7 +394,7 @@ export class WorkflowManager {
       this.updateStep(9, 'running');
       for (const phoneEntry of payload.candidate_phones.slice(0, 5)) {
         try {
-          await fetch(`${apiBaseUrl}/api/trigger-voice-call`, {
+          await authenticatedFetch(`${apiBaseUrl}/api/trigger-voice-call`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -302,7 +419,7 @@ export class WorkflowManager {
       this.updateStep(11, 'running');
       let exportUrl: string | null = null;
       try {
-        const exportResponse = await fetch(`${apiBaseUrl}/api/export-excel`, {
+        const exportResponse = await authenticatedFetch(`${apiBaseUrl}/api/export-excel`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(this.state.shortlist?.ranked_candidates ?? []),

@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Implementation tasks for the explicitly requested Sprint 3 and Sprint 4 enterprise capabilities.",
+  "tasks": [
+    {
+      "type": "transform",
+      "id": "001-sprint3-oidc-tenant-rbac-sessions",
+      "description": "Add tenant-aware Microsoft Entra and Google OIDC sign-in with durable identity, RBAC, sessions, and audit.",
+      "reason": "The current auth service and refresh-session manager store users and sessions in process memory, while tenant-scoped data and audit foundations already exist.",
+      "requirements": "Extend backend/api/auth.py, backend/auth/auth_service.py, backend/auth/session_manager.py, backend/auth/role_manager.py, backend/auth/config.py, backend/auth/middleware.py, and frontend/app/login/page.tsx / frontend/contexts/AuthContext.tsx without discarding existing user edits. Add OIDC authorization-code flows for Microsoft Entra and Google with validated issuer/audience, one-time state and nonce, PKCE where supported, safe callback handling, and tenant-aware provisioning. Define and document the application role/permission taxonomy and enforce least privilege in existing protected API dependencies. Replace process-only user and refresh/session state with SQLAlchemy-backed tenant-scoped persistence; store refresh-token hashes, rotate tokens, detect replay, support revocation and expiry, and retain secure cookie behavior where configured. Reuse backend/tenancy/, backend/models/audit.py and backend/services/audit_service.py; record sign-in success/failure, provisioning, role/tenant changes, refresh replay and session revocation without logging tokens. Add additive Alembic migration(s) after the verified existing migration head (currently expected to include 20261206_0005); backfill legacy accounts into the explicit default tenant without granting cross-tenant access. Add isolated tests for OIDC callbacks, tenant isolation, role boundaries, persistence, refresh rotation/replay/revocation, and unconfigured-provider behavior. Do not use an untrusted X-Tenant-Id header as an identity override.",
+      "dependencies": [],
+      "successCriteria": {
+        "passBuild": "true",
+        "generateNewUnitTests": "true",
+        "passUnitTests": "true"
+      }
+    },
+    {
+      "type": "transform",
+      "id": "002-sprint4-provider-integrations",
+      "description": "Add tenant-scoped Microsoft Graph and Google mail, calendar, availability, Teams, and profile integrations.",
+      "reason": "The repository has a Google calendar scheduling provider and generic integration boundaries, but the requested provider capability set and consistent credential lifecycle are not established.",
+      "requirements": "Build provider interfaces and implementations that fit backend/services/calendar_provider.py, backend/api/integrations.py, and the existing backend/connectors/ boundary. Microsoft Graph must support only the requested mail, calendar, Teams, availability, and profile operations; Google must support Gmail, Calendar, and availability. Keep provider credentials, granted scopes, tenant/account ownership, expiry, and revocation state tenant-scoped and encrypted at rest using the repository's token-encryption boundary where suitable; add additive migrations for any new persistence. Implement access-token renewal, bounded exponential retry for retryable failures, Retry-After/rate-limit handling, safe timeouts, normalized error responses, and provider-operation audit events. Expose status as disabled/unconfigured when credentials or consent are absent and prevent such state from appearing as a live connection. Add deterministic mock tests for success, disabled/unconfigured state, token refresh, expiry/revocation, transient failures, rate limits, permission errors, and audit metadata; tests must not call Microsoft or Google. Document minimum scopes/consent prerequisites and ensure logs/errors never include tokens, message bodies, or unnecessary personal data.",
+      "dependencies": [
+        "001-sprint3-oidc-tenant-rbac-sessions"
+      ],
+      "successCriteria": {
+        "passBuild": "true",
+        "generateNewUnitTests": "true",
+        "passUnitTests": "true"
+      }
+    },
+    {
+      "type": "transform",
+      "id": "003-sprint4-observability",
+      "description": "Add structured application logs, OpenTelemetry traces, and Prometheus metrics.",
+      "reason": "The application has health/audit reporting and standard logging, but the requested consistent operational telemetry and provider visibility need to be established.",
+      "requirements": "Add structured logs, request correlation, OpenTelemetry tracing, and Prometheus metrics at the FastAPI request and provider-operation boundaries, integrating backend/main.py and existing audit/health surfaces rather than duplicating them. Include useful request, tenant-safe, auth outcome, provider status/latency/error, retry, and background-job signals while excluding secrets, bearer/refresh tokens, full email/calendar content, and candidate PII. Ensure metrics use bounded-cardinality labels and do not expose a public metrics endpoint without a deliberate deployment control. Report provider capability as disabled/unconfigured separately from failed/healthy. Add mock/local tests for instrumentation, propagation, redaction, metric label safety, and optional exporter absence; document required production collectors/export destinations without asserting they have been configured.",
+      "dependencies": [
+        "002-sprint4-provider-integrations"
+      ],
+      "successCriteria": {
+        "passBuild": "true",
+        "generateNewUnitTests": "true",
+        "passUnitTests": "true"
+      }
+    },
+    {
+      "type": "transform",
+      "id": "004-sprint4-hiring-decision-council",
+      "description": "Extend the HR hiring decision-support council while preserving deterministic candidate scores.",
+      "reason": "The existing AgenticOrchestrator already provides narrative deliberation and the deterministic scorer is the authoritative scoring source.",
+      "requirements": "Extend backend/agents/agentic_orchestrator.py only as a decision-support council that may provide structured rationale, strengths, gaps, questions, and bias-review signals. Do not add autonomous agents, candidate-ranking authority, score modification, hiring/rejection actions, or an alternate scoring formula. Keep backend/services/deterministic_scorer.py and backend/services/ai_scorer.py authoritative for the exact score and record council output/audit metadata without changing the score. Validate and bound model output; handle model-unavailable or malformed responses with safe deterministic narrative fallback. Add regression tests using mocked model responses that attempt to alter scores, propose automated actions, or return malformed content; prove the deterministic score remains byte-for-byte unchanged and human review remains required.",
+      "dependencies": [
+        "003-sprint4-observability"
+      ],
+      "successCriteria": {
+        "passBuild": "true",
+        "generateNewUnitTests": "true",
+        "passUnitTests": "true"
+      }
+    },
+    {
+      "type": "security",
+      "id": "005-sprint3-4-security-config-docs",
+      "description": "Harden browser/API security and configuration, scan dependencies, and document migrations and deployment prerequisites.",
+      "reason": "The requested SSO, persistent sessions, and third-party integrations require explicit browser protections, validated settings, safe secret handling, and operator-ready setup guidance.",
+      "requirements": "Add validated typed settings and fail-safe production startup checks for identity/provider configuration, cookie security, CORS origins, database and token-encryption keys; keep secret values out of the repository and logs. Apply security headers, CSRF protections for cookie-authenticated state-changing requests and OAuth callback/state flows, and configurable rate limits for authentication and provider-sensitive endpoints. Ensure provider-off/unconfigured operation works without credentials and disclose degraded durability when persistent services are unavailable rather than presenting it as production-ready. Scan backend/requirements.txt and frontend/package.json/package-lock.json for known dependency vulnerabilities; remediate confirmed findings with the minimum compatible patched versions, record major-upgrade breaking-change risk where unavoidable, and document any deferred finding with evidence. Add negative tests for unsafe/missing production settings, CSRF, rate limits, origin/cookie policy, tenant-crossing access, dependency-resolution/build compatibility, and secret/token redaction. Update backend/.env.example and root .env.example with names and safe placeholders only; add operator documentation under docs/ covering migration ordering and backfill/manual-DDL review, database backup/rollback strategy, Entra tenant/app registration and Graph scopes/consent, Google OAuth client/scopes/callback setup, secret-store handoff, disabled-provider behavior, telemetry configuration, health/readiness interpretation, local mock tests, vulnerability findings/deferrals, and deployment checklist. Do not add credentials, provision resources, execute migrations against production, or claim live cloud integration.",
+      "dependencies": [
+        "004-sprint4-hiring-decision-council"
+      ],
+      "successCriteria": {
+        "passBuild": "true",
+        "generateNewUnitTests": "true",
+        "passUnitTests": "true"
+      }
+    }
+  ],
+  "metadata": {
+    "planName": "sprint-3-4-enterprise-plan",
+    "projectName": "Agentic HR AI",
+    "language": "python",
+    "createdAt": "2026-12-13T19:36:48+05:30",
+    "version": "1.0"
+  }
+}

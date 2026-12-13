@@ -68,9 +68,15 @@ def run_recruitment_integration_test(
 
     parsed = json.loads(payload)
     ranked_candidates = parsed["ranked_candidates"]
-    assert parsed["eligible_candidates"] == len(ranked_candidates), parsed
+    # With AI semantic ranking, ineligible candidates are filtered out of the
+    # eligible count but still returned (ranked) in the response.
+    assert parsed["eligible_candidates"] <= len(ranked_candidates), parsed
     assert len(ranked_candidates) >= 1, ranked_candidates
     assert ranked_candidates[0]["score"] >= ranked_candidates[-1]["score"], ranked_candidates
+    assert all(
+        candidate.get("eligible", False) is False or candidate.get("score", 0) >= 50
+        for candidate in ranked_candidates
+    ), ranked_candidates
 
 
 if __name__ == "__main__":

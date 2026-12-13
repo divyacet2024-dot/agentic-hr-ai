@@ -2,27 +2,36 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
+from pathlib import Path
 from typing import Any, Dict
 
 logger = logging.getLogger(__name__)
 
-try:
-    from twilio.rest import Client
-except ImportError:  # pragma: no cover - optional dependency
-    Client = None
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+BACKEND_DIR = PROJECT_ROOT / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from mcp.tools.voice_tools import make_candidate_call_tool
 
 
 class VoiceNotificationAgent:
-    """Trigger outbound phone calls for shortlisted candidates using Twilio Voice API."""
+    """Trigger outbound phone calls for shortlisted candidates.
+
+    Phase 6: Voice delivery is routed through the Voice MCP server via
+    `make_candidate_call_tool`. Twilio credentials are handled by the MCP voice
+    provider (single source of truth); this agent no longer talks to Twilio
+    directly. The public interface is unchanged.
+    """
 
     def __init__(self) -> None:
         self.account_sid = os.getenv("TWILIO_ACCOUNT_SID", "")
         self.auth_token = os.getenv("TWILIO_AUTH_TOKEN", "")
         self.from_number = os.getenv("TWILIO_PHONE_NUMBER", "")
-        self.client = None
-
-        if Client and self.account_sid and self.auth_token:
-            self.client = Client(self.account_sid, self.auth_token)
 
     def make_candidate_call(
         self,
@@ -31,41 +40,20 @@ class VoiceNotificationAgent:
         job_title: str,
         interview_date: str,
     ) -> Dict[str, Any]:
-        """Create a Twilio voice call and speak a shortlist notification to the candidate."""
+        """Create a voice call and speak a shortlist notification to the candidate."""
         if not phone_number:
             raise ValueError("Phone number is required.")
 
-        message = (
-            f"Hello {candidate_name}, congratulations! You have been shortlisted for the {job_title} role. "
-            f"Your interview is scheduled for {interview_date}. Please check your email for the meeting link. Thank you."
+        # Route through the Voice MCP server (with fallback to local provider).
+        result = make_candidate_call_tool(
+            phone_number=phone_number,
+            candidate_name=candidate_name,
+            job_title=job_title,
+            interview_date=interview_date,
         )
-        twiml = f"<Response><Say>{message}</Say></Response>"
 
-        if not self.client or not self.from_number:
-            logger.warning(
-                "Twilio credentials are not configured. Voice call for %s was logged only.",
-                phone_number,
-            )
-            return {
-                "status": "logged",
-                "message": message,
-                "twiml": twiml,
-                "details": "Twilio credentials are not configured; the call request was logged only.",
-            }
+        data = result.get("data", {})
+        if isinstance(data, dict) and data.get("status") == "error":
+            raise RuntimeError(data.get("details", "Voice call failed."))
 
-        try:
-            call = self.client.calls.create(to=phone_number, from_=self.from_number, twiml=twiml)
-            return {
-                "status": "queued",
-                "sid": getattr(call, "sid", None),
-                "message": message,
-                "twiml": twiml,
-            }
-        except Exception as exc:  # pragma: no cover - network/credential edge case
-            logger.exception("Twilio voice call failed for %s: %s", phone_number, exc)
-            return {
-                "status": "error",
-                "message": message,
-                "twiml": twiml,
-                "details": str(exc),
-            }
+        return data if isinstance(data, dict) else {"status": "unknown", "data": data}

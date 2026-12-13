@@ -1,12 +1,27 @@
 from __future__ import annotations
 
 from io import BytesIO
+from datetime import datetime
 from typing import Any, Dict, List
 
 import pandas as pd
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
 from openpyxl.utils import get_column_letter
+
+
+from enum import Enum
+
+
+class CandidateState(Enum):
+    EVALUATED = "Evaluated"
+    RECOMMENDED = "Recommended"
+    SHORTLISTED = "Shortlisted"
+    WAITING = "Waiting"
+    REJECTED = "Rejected"
+    INTERVIEW_INVITED = "Interview Invited"
+    INTERVIEW_SCHEDULED = "Interview Scheduled"
+    INTERVIEW_COMPLETED = "Interview Completed"
 
 
 def generate_recruitment_excel(ranked_candidates: list[dict]) -> BytesIO:
@@ -90,3 +105,112 @@ def load_workbook_from_bytes(data: bytes):
 
     workbook = load_workbook(BytesIO(data))
     return workbook
+
+
+def generate_shortlisted_excel(ranked_candidates: list[dict]) -> BytesIO:
+    """Generate an Excel workbook containing only shortlisted candidates.
+
+    Filters candidates to those with CandidateState.SHORTLISTED.
+    Exports to Shortlisted_Candidates.xlsx with evidence-based fields.
+
+    Columns:
+    - candidate_name
+    - email
+    - phone
+    - skills
+    - matched_skills
+    - missing_skills
+    - education
+    - experience
+    - cgpa
+    - location
+    - score
+    - explanation_key
+    """
+    from datetime import datetime
+
+    # Filter candidates that are shortlisted
+    shortlisted = []
+    for candidate in ranked_candidates:
+        state = candidate.get("state", "")
+        if state == CandidateState.SHORTLISTED.value or state == "Shortlisted":
+            shortlisted.append(candidate)
+
+    rows: List[Dict[str, Any]] = []
+    for candidate in shortlisted:
+        explanation = candidate.get("explanation") or {}
+        skills = candidate.get("skills") or []
+        matched_skills = candidate.get("matched_skills") or []
+        missing_skills = candidate.get("missing_skills") or []
+
+        # Safely get explanation_key
+        explanation_key = ""
+        if isinstance(explanation, dict):
+            explanation_key = explanation.get("executive_summary", "") or explanation.get("matching_score", "") or ""
+
+        row = {
+            "candidate_name": candidate.get("candidate_name") or "N/A",
+            "email": candidate.get("email") or "N/A",
+            "phone": candidate.get("phone") or "N/A",
+            "skills": ", ".join(str(skill) for skill in skills) if skills else "N/A",
+            "matched_skills": ", ".join(str(skill) for skill in matched_skills) if matched_skills else "N/A",
+            "missing_skills": ", ".join(str(skill) for skill in missing_skills) if missing_skills else "N/A",
+            "education": candidate.get("education") or "N/A",
+            "experience": candidate.get("experience") or "N/A",
+            "cgpa": str(candidate.get("cgpa")) if candidate.get("cgpa") is not None else "N/A",
+            "location": candidate.get("location") or "N/A",
+            "score": candidate.get("score", 0),
+            "explanation_key": explanation_key,
+        }
+        rows.append(row)
+
+    df = pd.DataFrame(rows)
+    output = BytesIO()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name="Shortlisted Candidates")
+
+    output.seek(0)
+    return output
+
+
+def generate_waiting_excel(waiting_candidates: list[dict]) -> BytesIO:
+    """Generate an Excel workbook containing only waiting candidates.
+
+    Filters candidates to those with CandidateState.WAITING.
+    Exports to Waiting_Candidates.xlsx with reason and original score.
+
+    Columns:
+    - candidate_name
+    - email
+    - reason
+    - original_score
+    - date_added
+    """
+    # Filter candidates that are waiting
+    waiting = []
+    for candidate in waiting_candidates:
+        state = candidate.get("state", "")
+        if state == CandidateState.WAITING.value or state == "Waiting":
+            waiting.append(candidate)
+
+    rows: List[Dict[str, Any]] = []
+    for candidate in waiting:
+        explanation = candidate.get("explanation") or {}
+        reason = explanation.get("executive_summary") or "Pending HR decision"
+
+        row = {
+            "candidate_name": candidate.get("candidate_name") or "N/A",
+            "email": candidate.get("email") or "N/A",
+            "reason": reason,
+            "original_score": candidate.get("score", 0),
+            "date_added": candidate.get("created_at") or datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        rows.append(row)
+
+    df = pd.DataFrame(rows)
+    output = BytesIO()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name="Waiting Candidates")
+
+    output.seek(0)
+    return output

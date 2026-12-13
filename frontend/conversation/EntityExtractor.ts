@@ -16,6 +16,8 @@ export interface HiringEntities {
   experience: string | null;
   cgpa: string | null;
   workMode: string | null;
+  education: string | null;
+  skills: string[];
 }
 
 /** Canonical role names (singular) that the extractor normalizes to. */
@@ -110,8 +112,50 @@ const CGPA_REGEX =
 const WORKMODE_REGEX =
   /\b(remote|hybrid|onsite)\b/i;
 
+const SKILL_REGEX =
+  /\b(Python|HTML|CSS|Java|JavaScript|TypeScript|React|C\+\+|C#|Ruby|PHP|SQL|Shell|Go|Rust)\b/i;
+
+const EDUCATION_REGEX =
+  /\b(B\.?Tech|M\.?Tech|M\.?S\.?|Ph\.?D\.?|B\.?Sc|B\.?A\.?|M\.?A\.?|MCA)\b/i;
+
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20,
+};
+
+const COUNT_PATTERN =
+  "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)";
+
 const OPENINGS_REGEX =
-  /\b(\d+)\b(?=.*(developer|engineer|scientist|candidate|opening|openings|role|position|hire|hiring))/i;
+  new RegExp(`\\b(${COUNT_PATTERN})\\b(?=.*(developer|engineer|scientist|candidate|opening|openings|role|position|hire|hiring))`, "i");
+
+export function parseCount(value: string): number | null {
+  const normalized = value.trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(NUMBER_WORDS, normalized)) {
+    return NUMBER_WORDS[normalized];
+  }
+
+  const numericValue = Number(normalized);
+  return Number.isInteger(numericValue) && numericValue > 0 ? numericValue : null;
+}
 
 /**
  * Extracts hiring entities from a natural-language HR message.
@@ -136,11 +180,21 @@ export function extractEntities(message: string): HiringEntities {
 
   const workMode = text.match(WORKMODE_REGEX)?.[0] ?? null;
 
+  // Extract skills using SKILL_REGEX — captures skill terms from user messages.
+  const skillMatches = text.match(SKILL_REGEX);
+  const skills: string[] = skillMatches
+    ? [...new Set(skillMatches.map((m) => m.toLowerCase()))]
+    : [];
+
+  // Extract education using EDUCATION_REGEX — captures degree names.
+  const educationMatch = text.match(EDUCATION_REGEX);
+  const education = educationMatch?.[0] ?? null;
+
   let openings: number | null = null;
 
   const openingMatch = text.match(OPENINGS_REGEX);
   if (openingMatch) {
-    openings = Number(openingMatch[1]);
+    openings = parseCount(openingMatch[1]);
   }
 
   return {
@@ -150,6 +204,8 @@ export function extractEntities(message: string): HiringEntities {
     experience,
     cgpa,
     workMode,
+    education,
+    skills,
   };
 }
 

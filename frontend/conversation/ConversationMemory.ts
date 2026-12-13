@@ -16,6 +16,8 @@ export class ConversationMemory {
       experience: null,
       cgpa: null,
       workMode: null,
+      education: null,
+      skills: [],
     };
   }
 
@@ -40,6 +42,8 @@ export class ConversationMemory {
       experience: null,
       cgpa: null,
       workMode: null,
+      education: null,
+      skills: [],
     };
   }
 
@@ -49,6 +53,8 @@ export class ConversationMemory {
       this.memory.openings !== null &&
       this.memory.location !== null &&
       this.memory.experience !== null &&
+      this.memory.education !== null &&
+      this.memory.skills !== null &&
       this.memory.workMode !== null
     );
   }

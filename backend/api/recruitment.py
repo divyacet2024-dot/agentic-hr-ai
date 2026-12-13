@@ -41,6 +41,16 @@ except ImportError:
     e2ee_service = None
     E2EE_AVAILABLE = False
 
+try:
+    from services.workflow_manager import WorkflowManager, create_workflow, remove_workflow, sse_event
+except ImportError:
+    WorkflowManager = None
+    create_workflow = None
+    remove_workflow = None
+    sse_event = None
+
+from services.audit_service import AuditAction, audit_service
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Recruitment"])
 
@@ -50,10 +60,10 @@ class RecruitmentRequest(BaseModel):
 
     job_role: str = Field(..., min_length=1)
     required_skills: List[str] = Field(..., min_length=1)
-    minimum_cgpa: float = Field(..., ge=0)
-    education: str = Field(..., min_length=1)
-    location: str = Field(..., min_length=1)
-    experience: str = Field(..., min_length=1)
+    minimum_cgpa: float = Field(default=0.0, ge=0)
+    education: str = ""
+    location: str = ""
+    experience: str = ""
 
 
 class EncryptedRecruitmentRequest(BaseModel):
@@ -347,38 +357,52 @@ def _sse_event(event: str, data: Any) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
+def _sse_heartbeat() -> str:
+    """Format an SSE heartbeat comment to keep connection alive."""
+    return ": heartbeat\n\n"
+
+
 async def _stream_recruit_workflow(
     requirements: Dict[str, Any],
     action_request: StreamActionRequest,
 ) -> Any:
     """Stream the autonomous recruitment workflow as SSE events.
 
-    Phase 1 (auto): Understanding requirements -> Searching applicants ->
-    Matching resumes -> Ranking candidates -> Explaining candidate selection ->
-    Display shortlisted candidates with explanations.
+    Phase 3 Workflow:
+    Understanding requirements -> Searching applicants -> Matching resumes ->
+    Ranking candidates -> Explaining candidate selection -> Display shortlisted
+    candidates with explanations -> WAIT for HR confirmation.
 
-    The stream then pauses with an 'awaiting_confirmation' event. Only when the
-    HR confirms (action == 'confirm') do the post-shortlist steps run:
+    Only after HR explicitly confirms:
     Schedule interviews -> Send interview emails -> Trigger voice calls ->
     Update dashboard -> Export reports.
+
+    Emits Phase 3 specified event types:
+    - understanding_requirements
+    - searching_applicants
+    - matching_resumes
+    - ranking_candidates
+    - explaining_candidate_selection
+    - shortlisted_candidates_ready
+    - waiting_for_hr_confirmation
     """
     try:
         # 1. Understanding requirements
-        yield _sse_event("step", {"step": "Understanding requirements", "status": "running", "index": 1})
+        yield _sse_event("understanding_requirements", {"status": "running"})
         await asyncio.sleep(0.3)
-        yield _sse_event("step", {"step": "Understanding requirements", "status": "done", "index": 1})
+        yield _sse_event("understanding_requirements", {"status": "done"})
 
         # 2. Searching applicants
-        yield _sse_event("step", {"step": "Searching applicants", "status": "running", "index": 2})
+        yield _sse_event("searching_applicants", {"status": "running"})
         await asyncio.sleep(0.3)
-        yield _sse_event("step", {"step": "Searching applicants", "status": "done", "index": 2})
+        yield _sse_event("searching_applicants", {"status": "done"})
 
         if RecruitmentService is None:
             yield _sse_event("error", {"message": "Recruitment service is not available."})
             return
 
-        # 3-6. Parse/Match/Rank/Explain via the existing RecruitmentService
-        yield _sse_event("step", {"step": "Matching resumes", "status": "running", "index": 3})
+        # 3. Matching resumes
+        yield _sse_event("matching_resumes", {"status": "running"})
         uploads_dir = Path(__file__).resolve().parent.parent / "resumes" / "uploads"
         if not uploads_dir.exists() or not uploads_dir.is_dir():
             yield _sse_event("error", {"message": "Resume upload directory not found. Please upload resumes first."})
@@ -390,37 +414,68 @@ async def _stream_recruit_workflow(
 
         service = RecruitmentService(logger=logger)
         result = service.process_recruitment(requirements=requirements, resume_folder=str(uploads_dir))
-        yield _sse_event("step", {"step": "Matching resumes", "status": "done", "index": 3})
+        yield _sse_event("matching_resumes", {"status": "done"})
 
         ranked_candidates = result.get("ranked_candidates", [])
 
         # 4. Ranking candidates
-        yield _sse_event("step", {"step": "Ranking candidates", "status": "done", "index": 4})
+        yield _sse_event("ranking_candidates", {"status": "done"})
 
         # 5. Explaining candidate selection
-        yield _sse_event("step", {"step": "Explaining candidate selection", "status": "done", "index": 5})
+        yield _sse_event("explaining_candidate_selection", {"status": "done"})
 
         # 6. Display shortlisted candidates with explanations
-        yield _sse_event("step", {"step": "Display shortlisted candidates with explanations", "status": "done", "index": 6})
-        yield _sse_event(
-            "shortlist",
-            {
-                "ranked_candidates": ranked_candidates,
-                "eligible_candidates": result.get("eligible_candidates", 0),
-                "total_resumes": result.get("total_resumes", 0),
-            },
-        )
+        yield _sse_event("shortlisted_candidates_ready", {
+            "status": "done",
+            "ranked_candidates": ranked_candidates,
+            "eligible_candidates": result.get("eligible_candidates", 0),
+            "total_resumes": result.get("total_resumes", 0),
+        })
 
         # Confirmation gate: wait for HR explicit confirmation before post-shortlist actions
-        yield _sse_event("awaiting_confirmation", {"message": "Shortlist is ready. Confirm to schedule interviews, send emails, trigger voice calls, and export reports."})
+        # Audit the approval gate itself: the platform recommends, a human
+        # decides, and this row is the evidence of that handover.
+        audit_service.record(
+            AuditAction.APPROVAL_REQUESTED,
+            entity_type="hiring_workflow",
+            entity_id=str(requirements.get("job_role", "")),
+            details={
+                "job_role": requirements.get("job_role"),
+                "shortlisted": len(ranked_candidates),
+                "eligible_candidates": result.get("eligible_candidates", 0),
+            },
+        )
+        yield _sse_event("waiting_for_hr_confirmation", {
+            "message": "Shortlist is ready. Confirm to schedule interviews, send emails, trigger voice calls, and export reports."
+        })
 
         # Phase 2 runs ONLY after HR confirms (action == 'confirm')
         if action_request.action != "confirm":
-            yield _sse_event("done", {"message": "Workflow completed at shortlist stage. No post-shortlist actions executed."})
+            # Send periodic heartbeats to keep connection alive while waiting for HR confirmation
+            # The frontend will reconnect with action='confirm' when HR approves
+            heartbeat_count = 0
+            max_heartbeats = 180  # Wait up to 30 minutes (180 * 10 seconds)
+            while heartbeat_count < max_heartbeats:
+                yield _sse_heartbeat()
+                await asyncio.sleep(10)
+                heartbeat_count += 1
+            yield _sse_event("done", {"message": "Workflow timed out waiting for HR confirmation. Please restart."})
             return
 
+        # The human said yes. Record who approved and for which candidates.
+        audit_service.record(
+            AuditAction.APPROVAL_GRANTED,
+            entity_type="hiring_workflow",
+            entity_id=str(requirements.get("job_role", "")),
+            details={
+                "job_role": requirements.get("job_role"),
+                "approved_candidates": action_request.candidate_emails,
+                "interview_date": action_request.interview_date,
+            },
+        )
+
         # 7. Schedule interviews
-        yield _sse_event("step", {"step": "Scheduling interviews", "status": "running", "index": 7})
+        yield _sse_event("scheduling_interviews", {"status": "running"})
         await asyncio.sleep(0.3)
         interview_schedule = [
             {
@@ -436,10 +491,10 @@ async def _stream_recruit_workflow(
             }
             for c in ranked_candidates[: min(5, len(ranked_candidates))]
         ]
-        yield _sse_event("step", {"step": "Scheduling interviews", "status": "done", "index": 7, "schedule": interview_schedule})
+        yield _sse_event("scheduling_interviews", {"status": "done", "schedule": interview_schedule})
 
         # 8. Send interview emails
-        yield _sse_event("step", {"step": "Sending interview emails", "status": "running", "index": 8})
+        yield _sse_event("sending_emails", {"status": "running"})
         await asyncio.sleep(0.3)
         if EmailSchedulerAgent is not None and action_request.candidate_emails:
             try:
@@ -456,10 +511,10 @@ async def _stream_recruit_workflow(
                     logger.warning("SMTP not configured; interview emails logged only.")
             except Exception as exc:
                 logger.exception("Failed to send interview emails: %s", exc)
-        yield _sse_event("step", {"step": "Sending interview emails", "status": "done", "index": 8})
+        yield _sse_event("sending_emails", {"status": "done"})
 
         # 9. Trigger voice calls
-        yield _sse_event("step", {"step": "Triggering voice calls", "status": "running", "index": 9})
+        yield _sse_event("triggering_voice_calls", {"status": "running"})
         await asyncio.sleep(0.3)
         voice_results = []
         if VoiceNotificationAgent is not None:
@@ -479,15 +534,15 @@ async def _stream_recruit_workflow(
                         )
             except Exception as exc:
                 logger.exception("Voice call trigger failed: %s", exc)
-        yield _sse_event("step", {"step": "Triggering voice calls", "status": "done", "index": 9, "voice_results": voice_results})
+        yield _sse_event("triggering_voice_calls", {"status": "done", "voice_results": voice_results})
 
         # 10. Update dashboard
-        yield _sse_event("step", {"step": "Updating dashboard", "status": "running", "index": 10})
+        yield _sse_event("updating_dashboard", {"status": "running"})
         await asyncio.sleep(0.3)
-        yield _sse_event("step", {"step": "Updating dashboard", "status": "done", "index": 10})
+        yield _sse_event("updating_dashboard", {"status": "done"})
 
         # 11. Export reports
-        yield _sse_event("step", {"step": "Exporting reports", "status": "running", "index": 11})
+        yield _sse_event("exporting_reports", {"status": "running"})
         await asyncio.sleep(0.3)
         export_url = ""
         if generate_recruitment_excel is not None and ranked_candidates:
@@ -498,7 +553,7 @@ async def _stream_recruit_workflow(
                 logger.info("Excel export prepared for %s candidates", len(ranked_candidates))
             except Exception as exc:
                 logger.exception("Excel export failed: %s", exc)
-        yield _sse_event("step", {"step": "Exporting reports", "status": "done", "index": 11, "export_url": export_url})
+        yield _sse_event("exporting_reports", {"status": "done", "export_url": export_url})
 
         yield _sse_event("done", {"message": "Workflow completed successfully.", "ranked_candidates": ranked_candidates, "export_url": export_url})
     except Exception as exc:

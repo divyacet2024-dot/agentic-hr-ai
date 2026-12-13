@@ -153,6 +153,14 @@ class ResumeParserAgent:
             "numpy",
             "tensorflow",
             "pytorch",
+            "recruiting",
+            "hris",
+            "onboarding",
+            "employee relations",
+            "talent acquisition",
+            "payroll",
+            "excel",
+            "communication",
         ]
 
         found_skills = []

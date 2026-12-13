@@ -19,10 +19,12 @@ from agents.parser_agent import ResumeParserAgent
 from agents.hr_requirement_agent import HRRequirementAgent
 from agents.matching_agent import MatchingAgent
 from agents.ranking_agent import RankingAgent
+from agents.semantic_ranking_agent import SemanticRankingAgent
 from agents.evaluation_agent import EvaluationAgent
 from agents.excel_agent import ExcelAgent
 from agents.scheduler_agent import SchedulerAgent
 from agents.notification_agent import NotificationAgent
+from config import ai_scoring_config
 from memory.agent_memory import AgentMemory, AgentMemoryRecord, AgentStatus
 from memory.workflow_state import WorkflowState, WorkflowStatus
 
@@ -80,6 +82,7 @@ class AgentOrchestrator:
             "evaluation_agent": 2,
             "matching_agent": 1,
             "ranking_agent": 1,
+            "semantic_ranking_agent": 1,
             "excel_agent": 1,
             "scheduler_agent": 1,
             "notification_agent": 1,
@@ -93,6 +96,7 @@ class AgentOrchestrator:
             "evaluation_agent",
             "matching_agent",
             "ranking_agent",
+            "semantic_ranking_agent",
             "excel_agent",
             "scheduler_agent",
             "notification_agent",
@@ -106,6 +110,7 @@ class AgentOrchestrator:
             "evaluation_agent": evaluation_handler or self._run_evaluation_agent,
             "matching_agent": matching_handler or self._run_matching_agent,
             "ranking_agent": ranking_handler or self._run_ranking_agent,
+            "semantic_ranking_agent": self._run_semantic_ranking_agent,
             "excel_agent": excel_handler or self._run_excel_agent,
             "scheduler_agent": scheduler_handler or self._run_scheduler_agent,
             "notification_agent": notification_handler or self._run_notification_agent,
@@ -313,6 +318,30 @@ class AgentOrchestrator:
         payload["ranking_result"] = ranked
         payload["ranked_candidates"] = ranked.get("ranked_candidates", [])
         return {"status": StepStatus.SUCCESS, "ranked_candidates": ranked}
+
+    def _run_semantic_ranking_agent(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Run the AI semantic ranking pipeline (Phase 4) when enabled.
+
+        When ENABLE_SEMANTIC_RANKING is false, this step is skipped so the
+        workflow falls back to the legacy ranking_agent path.
+        """
+        if not ai_scoring_config.enable_semantic_ranking:
+            return {"status": StepStatus.SKIPPED, "reason": "Semantic ranking is disabled (ENABLE_SEMANTIC_RANKING=false)."}
+
+        parsed_candidates = payload.get("parsed_candidates") or []
+        requirements = payload.get("requirements")
+        if not parsed_candidates or not isinstance(requirements, dict):
+            return {"status": StepStatus.SKIPPED, "reason": "Missing parsed candidates or requirements for semantic ranking."}
+
+        try:
+            agent = SemanticRankingAgent(logger=self.logger)
+            ranked = agent.rank(parsed_candidates, requirements)
+            payload["ranking_result"] = ranked
+            payload["ranked_candidates"] = ranked.get("ranked_candidates", [])
+            return {"status": StepStatus.SUCCESS, "ranked_candidates": ranked}
+        except Exception as exc:
+            self.logger.exception("Semantic ranking failed: %s", exc)
+            return {"status": StepStatus.FAILED, "reason": str(exc), "details": exc}
 
     def _run_excel_agent(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         ranking_result = payload.get("ranking_result") or {}

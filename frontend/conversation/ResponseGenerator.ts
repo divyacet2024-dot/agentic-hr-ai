@@ -101,7 +101,7 @@ export function generateResponse(
 
   switch (intent) {
     case IntentType.GREETING:
-      text = "Hello Priya 👋\n\nI am RecruitAI.\n\nHow can I help you today?";
+      text = "Hey! I'm RecruitAI. How can I help you today?";
       break;
 
     case IntentType.RECRUIT:

@@ -14,7 +14,9 @@ from agents.hr_requirement_agent import HRRequirementAgent
 from agents.matching_agent import MatchingAgent
 from agents.parser_agent import ResumeParserAgent
 from agents.ranking_agent import RankingAgent
+from agents.semantic_ranking_agent import SemanticRankingAgent
 from app.agents.explainer_agent import CandidateExplainerAgent
+from config import ai_scoring_config
 
 try:
     from services.e2ee_service import e2ee_service, PIIToken
@@ -23,6 +25,18 @@ except ImportError:
     e2ee_service = None
     PIIToken = None
     _E2EE_AVAILABLE = False
+
+from enum import Enum
+
+class CandidateState(Enum):
+    EVALUATED = "Evaluated"       # Initial state after parsing/matching
+    RECOMMENDED = "Recommended"  # AI recommendation (requires HR approval)
+    SHORTLISTED = "Shortlisted"  # HR-approved candidate
+    WAITING = "Waiting"          # HR decided not to shortlist yet
+    REJECTED = "Rejected"        # HR decided not to pursue
+    INTERVIEW_INVITED = "Interview Invited"
+    INTERVIEW_SCHEDULED = "Interview Scheduled"
+    INTERVIEW_COMPLETED = "Interview Completed"
 
 
 class RecruitmentService:
@@ -45,6 +59,7 @@ class RecruitmentService:
         self.matching_agent = MatchingAgent()
         self.ranking_agent = RankingAgent(logger=self.logger)
         self.explainer_agent = CandidateExplainerAgent(logger=self.logger)
+        self.semantic_agent = SemanticRankingAgent(logger=self.logger)
         self._all_tokens: Dict[str, Any] = {}
 
     def process_recruitment(self, requirements: Dict[str, Any], resume_folder: str) -> Dict[str, Any]:
@@ -66,15 +81,17 @@ class RecruitmentService:
             resume_dir = Path(resume_folder)
             resume_files = self._iter_resume_files(resume_dir)
 
+            parsed_candidates: List[Dict[str, Any]] = []
             matched_candidates: List[Dict[str, Any]] = []
             self.logger.info("START Parser")
             for resume_path in resume_files:
                 try:
-                    parsed_candidate = self._parse_resume(resume_path)
+                    parsed_candidate = self._parse_resume(resume_path, source="resume_parsing")
                     if not parsed_candidate:
                         self.logger.warning("Parsed resume returned no candidate data for %s", resume_path)
                         continue
 
+                    parsed_candidates.append(parsed_candidate)
                     match_result = self.matching_agent.match_candidate(parsed_candidate, standardized_requirements)
                     matched_candidates.append(match_result)
                 except Exception as exc:
@@ -87,7 +104,12 @@ class RecruitmentService:
             self.logger.info("END Matching | matched_candidates=%s", len(matched_candidates))
 
             self.logger.info("START Ranking")
-            ranking_result = self.ranking_agent.rank_candidates(matched_candidates)
+            if ai_scoring_config.enable_semantic_ranking and parsed_candidates:
+                # Phase 4: AI semantic ranking (shared service, feature-flagged).
+                ranking_result = self.semantic_agent.rank(parsed_candidates, standardized_requirements)
+                self.logger.info("Semantic ranking used (provider=%s)", ai_scoring_config.resolve_provider())
+            else:
+                ranking_result = self.ranking_agent.rank_candidates(matched_candidates)
             ranked_candidates = ranking_result.get("ranked_candidates", [])
             self.logger.info("END Ranking | ranked_candidates=%s", len(ranked_candidates))
 
@@ -122,7 +144,7 @@ class RecruitmentService:
             self.logger.info("END Evaluation | evaluated=%s", len(ranked_candidates))
 
             if _E2EE_AVAILABLE and self.session_id:
-                e2ee_service._token_mappings[self.session_id] = self._all_tokens
+                e2ee_service.store_token_mapping(self.session_id, self._all_tokens)
 
             self.logger.info("START Response")
             response = {
@@ -234,8 +256,11 @@ class RecruitmentService:
                 resume_files.append(path)
         return sorted(resume_files)
 
-    def _parse_resume(self, resume_path: Path) -> Optional[Dict[str, Any]]:
-        """Parse a single resume file into a candidate dictionary."""
+    def _parse_resume(self, resume_path: Path, source: str = "resume_parsing") -> Optional[Dict[str, Any]]:
+        """Parse a single resume file into a candidate dictionary.
+
+        Tracks data_origin for each field.  Initial state is always Evaluated.
+        """
         parser = self.parser_agent(str(resume_path))
         parsed_data = parser.parse_resume()
 
@@ -252,9 +277,111 @@ class RecruitmentService:
             "projects": parsed_data.get("projects", []),
             "location": None,
             "cgpa": None,
+            "data_origin": source,
+            "state": CandidateState.EVALUATED,
         }
         return candidate
 
+    def create_manual_candidate(
+        self,
+        name: str,
+        email: Optional[str] = None,
+        phone: Optional[str] = None,
+        skills: Optional[List[str]] = None,
+        education: Optional[str] = None,
+        experience: Optional[str] = None,
+        projects: Optional[List[Any]] = None,
+        location: Optional[str] = None,
+        cgpa: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Create a candidate dictionary from manual HR entry.
+
+        All fields come explicitly from HR input - no inference or guessing.
+        data_origin is set to 'manual_hr_entry'.  Initial state is Evaluated.
+        """
+        candidate: Dict[str, Any] = {
+            "name": name,
+            "email": email,
+            "phone": phone,
+            "skills": skills if skills is not None else [],
+            "education": education,
+            "experience": experience,
+            "projects": projects if projects is not None else [],
+            "location": location,
+            "cgpa": cgpa,
+            "data_origin": "manual_hr_entry",
+            "state": CandidateState.EVALUATED,
+        }
+        return candidate
+
+    # === Candidate State Transitions (Phase 2.2) ===
+    
+    def transition_candidate(self, candidate: Dict[str, Any], new_state: CandidateState) -> Dict[str, Any]:
+        """Explicitly transition a candidate to a new state.
+        
+        Valid transitions:
+        - Evaluated -> Recommended (AI recommendation)
+        - Recommended -> Shortlisted (HR approval REQUIRED)
+        - Recommended -> Waiting (HR defers decision)
+        - Recommended -> Rejected (HR declines candidate)
+        - Shortlisted -> Interview Invited (only shortlisted candidates)
+        - Interview Invited -> Interview Scheduled
+        - Interview Scheduled -> Interview Completed
+        
+        Rules:
+        - Evaluated candidates must NOT proceed directly to Shortlisted or Interview Invited
+        - Only Shortlisted candidates may become Interview Invited
+        - Once a candidate is Rejected or in Waiting state, no further progression is allowed
+        - The state transition is auditable via the candidate's state field
+        """
+        valid_transitions = {
+            CandidateState.EVALUATED: [CandidateState.RECOMMENDED],
+            CandidateState.RECOMMENDED: [CandidateState.SHORTLISTED, CandidateState.WAITING, CandidateState.REJECTED],
+            CandidateState.SHORTLISTED: [CandidateState.INTERVIEW_INVITED],
+            CandidateState.INTERVIEW_INVITED: [CandidateState.INTERVIEW_SCHEDULED],
+            CandidateState.INTERVIEW_SCHEDULED: [CandidateState.INTERVIEW_COMPLETED],
+        }
+        
+        def _validate_transition(current: CandidateState, new_state: CandidateState) -> bool:
+            allowed = valid_transitions.get(current, [])
+            return new_state in allowed
+        
+        current_state = CandidateState.EVALUATED
+        if "state" in candidate and candidate["state"]:
+            try:
+                current_state = CandidateState(candidate["state"])
+            except ValueError:
+                pass
+        
+        if not _validate_transition(current_state, new_state):
+            allowed_list = valid_transitions.get(current_state, [])
+            raise ValueError(
+                f"Invalid transition from {current_state} to {new_state}. "
+                f"Allowed: {allowed_list}"
+            )
+        
+        candidate["state"] = new_state.value
+        return candidate
+    
+    def can_become_interview_invited(self, candidate: Dict[str, Any]) -> bool:
+        """Check if a candidate can be invited for an interview."""
+        state = candidate.get("state", "")
+        return state == CandidateState.SHORTLISTED.value
+    
+    def can_become_interview_scheduled(self, candidate: Dict[str, Any]) -> bool:
+        """Check if a candidate can be scheduled for an interview."""
+        state = candidate.get("state", "")
+        return state == CandidateState.INTERVIEW_INVITED.value
+    
+    def is_approved(self, candidate: Dict[str, Any]) -> bool:
+        """Check if a candidate has HR approval (is Shortlisted)."""
+        state = candidate.get("state", "")
+        return state == CandidateState.SHORTLISTED.value
+    
+    def get_state(self, candidate: Dict[str, Any]) -> str:
+        """Get the current state of a candidate."""
+        return candidate.get("state", CandidateState.EVALUATED.value)
+    
     def _first_value(self, value: Any) -> Optional[str]:
         """Return the first item from a list if present, otherwise return None."""
         if isinstance(value, list) and value:
@@ -262,3 +389,4 @@ class RecruitmentService:
         if value is None:
             return None
         return str(value)
+

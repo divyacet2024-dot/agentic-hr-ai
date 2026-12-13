@@ -1,31 +1,22 @@
-# Phase 2.5 — Implement the Conversation Engine
+# Agentic HR AI — Voice & Conversation Fixes
+
+## Goals
+1. Gemini is the primary conversation engine; ResponseGenerator only an emergency fallback on 429/network/timeout.
+2. Use authenticated user profile (AuthContext) as AI identity — no name prompts, no hardcoded "Priya".
+3. Robust intent detection via regex + semantic role matching.
+4. Fix SpeechRecognition (continuous, interim, permissions, onend auto-restart).
+5. Fix SpeechSynthesis (voiceschanged, voice selection, chunked speak, onend).
+6. Continuous Alexa-like voice loop (AI speaks → listens → user → AI → listens).
+7. Preserve all recruitment workflows; auto-invoke on recruit intent.
+8. Detailed console logging for Gemini, Voice, Intent, Workflow, Speech.
 
 ## Steps
-
-- [x] Analyze existing conversation modules (IntentDetector, EntityExtractor, ConversationMemory, MissingFieldDetector)
-- [x] Confirm ConversationEngine.ts and ResponseGenerator.ts are empty (0 bytes)
-- [x] Present plan to user and get approval
-- [x] Implement `frontend/conversation/ResponseGenerator.ts`
-- [x] Implement `frontend/conversation/ConversationEngine.ts`
-- [x] Refactor `frontend/components/ConversationDashboard.tsx` to use the ConversationEngine
-- [x] Verify conversation pipeline via standalone TS smoke test (tsx) — passed
-- [x] (Blocked) Run `next build` — pre-existing `react@18.3.3` version does not exist on npm registry, so `npm install` cannot complete; not caused by these changes
-- [x] Summarize every file changed and purpose of each change
-
----
-
-# Phase 2.6 — Intelligent HR Conversation Manager
-
-## Steps
-
-- [x] Present Phase 2.6 plan and get approval
-- [x] Enhance `frontend/conversation/EntityExtractor.ts` (plural roles, more roles, openings lookahead, CGPA both directions)
-- [x] Enhance `frontend/conversation/MissingFieldDetector.ts` (`nextField`, `getQuestionForField`, `excludeFields`)
-- [x] Update `frontend/conversation/ResponseGenerator.ts` (full greeting, no-repeat support)
-- [x] Update `frontend/conversation/ConversationEngine.ts` (options, recruit continuation, intent refinement, no-repeat)
-- [x] Create `frontend/conversation/ConversationManager.ts` (state, workflow, response, context)
-- [x] Refactor `frontend/components/ConversationDashboard.tsx` to use ConversationManager
-- [x] Verify full pipeline via standalone TS smoke test (tsx) — all 8 intents + no-repeat + reset PASSED
-- [x] Clean up temp test file and stale package-lock.json
-- [x] Summarize every file changed and purpose of each change
-
+- [x] IntentDetector.ts — regex + semantic/keyword role-based matching
+- [x] ChatService.ts — retry/backoff on 429, timeout, richer system prompt, logging
+- [x] AIAssistant.ts — Gemini primary; emergency fallback only; user identity; no hardcoded greeting
+- [x] VoiceManager.ts — fix SpeechRecognition + SpeechSynthesis; continuous loop support; logging
+- [x] VoiceConversationController.ts — continuous loop; use authenticated user identity; no 'Priya'
+- [x] UI: ConversationDashboard.tsx, AIExecutiveHome.tsx, VoiceAssistantWidget.tsx, VoiceManager singleton — remove 'Priya', use user.name
+- [x] AppSidebar.tsx — replace hardcoded 'Priya Sharma' with authenticated user name
+- [x] Type-check frontend (tsc --noEmit passes)
+- [x] Removed ResponseGenerator dependency from AIAssistant fallback path (graceful UI error instead)
