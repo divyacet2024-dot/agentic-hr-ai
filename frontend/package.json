@@ -9,11 +9,13 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@emnapi/core": "^1.11.3",
+    "@emnapi/runtime": "^1.11.3",
+    "framer-motion": "^11.2.10",
+    "lucide-react": "^0.378.0",
     "next": "14.2.5",
     "react": "18.2.0",
-    "react-dom": "18.2.0",
-    "framer-motion": "^11.2.10",
-    "lucide-react": "^0.378.0"
+    "react-dom": "18.2.0"
   },
   "devDependencies": {
     "@types/node": "20.14.2",
