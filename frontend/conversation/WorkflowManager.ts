@@ -12,6 +12,7 @@
  */
 
 import { HiringEntities } from './EntityExtractor';
+import { authenticatedFetch } from '../services/authenticatedFetch';
 
 export type WorkflowStepStatus = 'pending' | 'running' | 'done' | 'error';
 
@@ -124,7 +125,7 @@ export class WorkflowManager {
 
     while (retryCount <= maxRetries) {
       try {
-        const response = await fetch(`${apiBaseUrl}/api/recruit/stream`, {
+        const response = await authenticatedFetch(`${apiBaseUrl}/api/recruit/stream`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -368,7 +369,7 @@ export class WorkflowManager {
       // Step 7: Schedule interviews
       this.updateStep(7, 'running');
       // Using the existing backend endpoint
-      const scheduleResponse = await fetch(`${apiBaseUrl}/api/schedule-interviews`, {
+      const scheduleResponse = await authenticatedFetch(`${apiBaseUrl}/api/schedule-interviews`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -393,7 +394,7 @@ export class WorkflowManager {
       this.updateStep(9, 'running');
       for (const phoneEntry of payload.candidate_phones.slice(0, 5)) {
         try {
-          await fetch(`${apiBaseUrl}/api/trigger-voice-call`, {
+          await authenticatedFetch(`${apiBaseUrl}/api/trigger-voice-call`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -418,7 +419,7 @@ export class WorkflowManager {
       this.updateStep(11, 'running');
       let exportUrl: string | null = null;
       try {
-        const exportResponse = await fetch(`${apiBaseUrl}/api/export-excel`, {
+        const exportResponse = await authenticatedFetch(`${apiBaseUrl}/api/export-excel`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(this.state.shortlist?.ranked_candidates ?? []),

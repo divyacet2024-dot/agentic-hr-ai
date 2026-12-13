@@ -49,6 +49,8 @@ except ImportError:
     remove_workflow = None
     sse_event = None
 
+from services.audit_service import AuditAction, audit_service
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Recruitment"])
 
@@ -58,10 +60,10 @@ class RecruitmentRequest(BaseModel):
 
     job_role: str = Field(..., min_length=1)
     required_skills: List[str] = Field(..., min_length=1)
-    minimum_cgpa: float = Field(..., ge=0)
-    education: str = Field(..., min_length=1)
-    location: str = Field(..., min_length=1)
-    experience: str = Field(..., min_length=1)
+    minimum_cgpa: float = Field(default=0.0, ge=0)
+    education: str = ""
+    location: str = ""
+    experience: str = ""
 
 
 class EncryptedRecruitmentRequest(BaseModel):
@@ -431,6 +433,18 @@ async def _stream_recruit_workflow(
         })
 
         # Confirmation gate: wait for HR explicit confirmation before post-shortlist actions
+        # Audit the approval gate itself: the platform recommends, a human
+        # decides, and this row is the evidence of that handover.
+        audit_service.record(
+            AuditAction.APPROVAL_REQUESTED,
+            entity_type="hiring_workflow",
+            entity_id=str(requirements.get("job_role", "")),
+            details={
+                "job_role": requirements.get("job_role"),
+                "shortlisted": len(ranked_candidates),
+                "eligible_candidates": result.get("eligible_candidates", 0),
+            },
+        )
         yield _sse_event("waiting_for_hr_confirmation", {
             "message": "Shortlist is ready. Confirm to schedule interviews, send emails, trigger voice calls, and export reports."
         })
@@ -447,6 +461,18 @@ async def _stream_recruit_workflow(
                 heartbeat_count += 1
             yield _sse_event("done", {"message": "Workflow timed out waiting for HR confirmation. Please restart."})
             return
+
+        # The human said yes. Record who approved and for which candidates.
+        audit_service.record(
+            AuditAction.APPROVAL_GRANTED,
+            entity_type="hiring_workflow",
+            entity_id=str(requirements.get("job_role", "")),
+            details={
+                "job_role": requirements.get("job_role"),
+                "approved_candidates": action_request.candidate_emails,
+                "interview_date": action_request.interview_date,
+            },
+        )
 
         # 7. Schedule interviews
         yield _sse_event("scheduling_interviews", {"status": "running"})

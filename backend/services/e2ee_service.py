@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
+from services.pii_token_store import pii_token_store
+
 logger = logging.getLogger(__name__)
 
 CRYPTOGRAPHY_AVAILABLE = False
@@ -79,7 +81,10 @@ class E2EEService:
         self.encryption_key = os.getenv("E2EE_ENCRYPTION_KEY")
         self.private_key_path = os.getenv("E2E_PRIVATE_KEY_PATH")
         self._session_keys: Dict[str, Dict[str, Any]] = {}
-        self._token_mappings: Dict[str, Dict[str, PIIToken]] = {}
+        # Token mappings live in a shared store (Redis) rather than a local dict
+        # so any worker can restore PII for any session. See pii_token_store.py.
+        self._pii_store = pii_token_store
+
         self._rsa_private_key = None
         self._rsa_public_key_pem: Optional[str] = None
         self._rsa_private_key_path = os.getenv("E2EE_RSA_PRIVATE_KEY_PATH")
@@ -517,21 +522,60 @@ class E2EEService:
             payload = json.loads(decrypted)
         except json.JSONDecodeError:
             payload = {"raw_text": decrypted}
-
-        if session_id and session_id in self._session_keys:
-            self._token_mappings[session_id] = {}
+        if session_id:
+            # Start clean so a reused session id can never inherit a previous
+            # candidate's tokens from a different request or worker.
+            self._pii_store.delete(session_id)
 
         data_to_anonymize = payload.get('data', payload.get('candidate_data', payload))
         anonymized_data, tokens = self.anonymize_candidate_data(data_to_anonymize)
-
         if session_id:
-            self._token_mappings[session_id] = tokens
+            self.store_token_mapping(session_id, tokens)
 
         return anonymized_data, tokens, decrypted
 
     def get_token_mapping(self, session_id: str) -> Dict[str, PIIToken]:
         """Retrieve stored token mapping for a session (for response mapping)."""
-        return self._token_mappings.get(session_id, {})
+        return self._deserialize_tokens(self._pii_store.get(session_id))
+
+
+    def store_token_mapping(self, session_id: str, tokens: Dict[str, PIIToken]) -> None:
+        """Persist a token mapping so any worker can restore PII later.
+
+        Public entry point for services that build their own mappings, such as
+        ``RecruitmentService`` accumulating tokens across many candidates.
+        """
+        if not session_id:
+            return
+        self._pii_store.save(session_id, self._serialize_tokens(tokens))
+
+    @staticmethod
+    def _serialize_tokens(tokens: Dict[str, PIIToken]) -> Dict[str, Dict[str, str]]:
+        return {
+            key: {
+                "token": value.token,
+                "original_type": value.original_type,
+                "original_value": value.original_value,
+                "hash": value.hash,
+            }
+            for key, value in tokens.items()
+        }
+
+    @staticmethod
+    def _deserialize_tokens(raw: Dict[str, Dict[str, str]]) -> Dict[str, PIIToken]:
+        restored: Dict[str, PIIToken] = {}
+        for key, value in (raw or {}).items():
+            try:
+                restored[key] = PIIToken(
+                    token=value.get("token", key),
+                    original_type=value.get("original_type", ""),
+                    original_value=value.get("original_value", ""),
+                    hash=value.get("hash", ""),
+                )
+            except Exception:
+                continue
+        return restored
+
 
     def decrypt_payload(self, encrypted_data: str, session_id: Optional[str] = None) -> Dict[str, Any]:
         """
@@ -586,10 +630,9 @@ class E2EEService:
             session_data['key'] = '0' * len(session_data['key'])
             del self._session_keys[session_id]
 
-        if session_id in self._token_mappings:
-            for token in self._token_mappings[session_id].values():
-                token.original_value = '0' * len(token.original_value)
-            del self._token_mappings[session_id]
+        # Deleting from the shared store is stronger than zeroing an in-memory
+        # copy: the mapping disappears for every worker, not just this one.
+        self._pii_store.delete(session_id)
 
         logger.info(f"Session {session_id} cleaned up - keys destroyed from memory")
 
@@ -603,7 +646,9 @@ class E2EEService:
             'active_sessions': len(self._session_keys),
             'supported_algorithms': ['AES-256-GCM', 'RSA-OAEP'] if CRYPTOGRAPHY_AVAILABLE else ['XOR (fallback)'],
             'rsa_public_key_available': self._rsa_public_key_pem is not None,
+            'pii_token_store': self._pii_store.status(),
         }
+
 
 
 e2ee_service = E2EEService()

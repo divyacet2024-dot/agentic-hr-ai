@@ -10,6 +10,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { authenticatedFetch } from "@/services/authenticatedFetch";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -79,6 +81,7 @@ export type AnalyticsState = {
 };
 
 export function useAnalytics(intervalMs = 15_000) {
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
   const [state, setState] = useState<AnalyticsState>({
     data: null,
     loading: true,
@@ -87,8 +90,14 @@ export function useAnalytics(intervalMs = 15_000) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refresh = useCallback(async () => {
+    if (authLoading) return;
+    if (!isAuthenticated) {
+      setState({ data: null, loading: false, error: "Sign in to view analytics." });
+      return;
+    }
+
     try {
-      const response = await fetch(`${API_BASE_URL}/api/analytics/overview`);
+      const response = await authenticatedFetch(`${API_BASE_URL}/api/analytics/overview`);
       if (!response.ok) {
         throw new Error(`Analytics request failed (${response.status})`);
       }
@@ -101,15 +110,21 @@ export function useAnalytics(intervalMs = 15_000) {
         error: err instanceof Error ? err.message : "Unknown analytics error",
       }));
     }
-  }, []);
+  }, [authLoading, isAuthenticated]);
 
   useEffect(() => {
+    if (authLoading) return;
+    if (!isAuthenticated) {
+      setState({ data: null, loading: false, error: "Sign in to view analytics." });
+      return;
+    }
+
     void refresh();
     timerRef.current = setInterval(() => void refresh(), intervalMs);
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [refresh, intervalMs]);
+  }, [authLoading, isAuthenticated, refresh, intervalMs]);
 
   return { ...state, refresh };
 }

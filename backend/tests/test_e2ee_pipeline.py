@@ -26,7 +26,8 @@ def test_session_creation():
     return session
 
 
-def test_aes_roundtrip(session):
+def test_aes_roundtrip():
+    session = e2ee_service.create_secure_session()
     test_data = "Hello, this is a secret message"
     encrypted = e2ee_service.encrypt_data(test_data, session["encryption_key"])
     decrypted = e2ee_service.decrypt_data(encrypted, session["encryption_key"])
@@ -88,7 +89,8 @@ def test_pii_restoration():
     print(f"Test 6 PASSED: Token-based PII restored, company/university labels preserved")
 
 
-def test_session_cleanup(session):
+def test_session_cleanup():
+    session = e2ee_service.create_secure_session()
     e2ee_service.cleanup_session(session["session_id"])
     assert session["session_id"] not in e2ee_service._session_keys
     print(f"Test 7 PASSED: Session cleanup cleared keys from memory")

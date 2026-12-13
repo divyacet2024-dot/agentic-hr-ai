@@ -26,6 +26,18 @@ except ImportError:
     PIIToken = None
     _E2EE_AVAILABLE = False
 
+from enum import Enum
+
+class CandidateState(Enum):
+    EVALUATED = "Evaluated"       # Initial state after parsing/matching
+    RECOMMENDED = "Recommended"  # AI recommendation (requires HR approval)
+    SHORTLISTED = "Shortlisted"  # HR-approved candidate
+    WAITING = "Waiting"          # HR decided not to shortlist yet
+    REJECTED = "Rejected"        # HR decided not to pursue
+    INTERVIEW_INVITED = "Interview Invited"
+    INTERVIEW_SCHEDULED = "Interview Scheduled"
+    INTERVIEW_COMPLETED = "Interview Completed"
+
 
 class RecruitmentService:
     """Orchestrate the end-to-end recruitment workflow from resumes to ranked candidates.
@@ -74,7 +86,7 @@ class RecruitmentService:
             self.logger.info("START Parser")
             for resume_path in resume_files:
                 try:
-                    parsed_candidate = self._parse_resume(resume_path)
+                    parsed_candidate = self._parse_resume(resume_path, source="resume_parsing")
                     if not parsed_candidate:
                         self.logger.warning("Parsed resume returned no candidate data for %s", resume_path)
                         continue
@@ -132,7 +144,7 @@ class RecruitmentService:
             self.logger.info("END Evaluation | evaluated=%s", len(ranked_candidates))
 
             if _E2EE_AVAILABLE and self.session_id:
-                e2ee_service._token_mappings[self.session_id] = self._all_tokens
+                e2ee_service.store_token_mapping(self.session_id, self._all_tokens)
 
             self.logger.info("START Response")
             response = {
@@ -244,8 +256,11 @@ class RecruitmentService:
                 resume_files.append(path)
         return sorted(resume_files)
 
-    def _parse_resume(self, resume_path: Path) -> Optional[Dict[str, Any]]:
-        """Parse a single resume file into a candidate dictionary."""
+    def _parse_resume(self, resume_path: Path, source: str = "resume_parsing") -> Optional[Dict[str, Any]]:
+        """Parse a single resume file into a candidate dictionary.
+
+        Tracks data_origin for each field.  Initial state is always Evaluated.
+        """
         parser = self.parser_agent(str(resume_path))
         parsed_data = parser.parse_resume()
 
@@ -262,9 +277,111 @@ class RecruitmentService:
             "projects": parsed_data.get("projects", []),
             "location": None,
             "cgpa": None,
+            "data_origin": source,
+            "state": CandidateState.EVALUATED,
         }
         return candidate
 
+    def create_manual_candidate(
+        self,
+        name: str,
+        email: Optional[str] = None,
+        phone: Optional[str] = None,
+        skills: Optional[List[str]] = None,
+        education: Optional[str] = None,
+        experience: Optional[str] = None,
+        projects: Optional[List[Any]] = None,
+        location: Optional[str] = None,
+        cgpa: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Create a candidate dictionary from manual HR entry.
+
+        All fields come explicitly from HR input - no inference or guessing.
+        data_origin is set to 'manual_hr_entry'.  Initial state is Evaluated.
+        """
+        candidate: Dict[str, Any] = {
+            "name": name,
+            "email": email,
+            "phone": phone,
+            "skills": skills if skills is not None else [],
+            "education": education,
+            "experience": experience,
+            "projects": projects if projects is not None else [],
+            "location": location,
+            "cgpa": cgpa,
+            "data_origin": "manual_hr_entry",
+            "state": CandidateState.EVALUATED,
+        }
+        return candidate
+
+    # === Candidate State Transitions (Phase 2.2) ===
+    
+    def transition_candidate(self, candidate: Dict[str, Any], new_state: CandidateState) -> Dict[str, Any]:
+        """Explicitly transition a candidate to a new state.
+        
+        Valid transitions:
+        - Evaluated -> Recommended (AI recommendation)
+        - Recommended -> Shortlisted (HR approval REQUIRED)
+        - Recommended -> Waiting (HR defers decision)
+        - Recommended -> Rejected (HR declines candidate)
+        - Shortlisted -> Interview Invited (only shortlisted candidates)
+        - Interview Invited -> Interview Scheduled
+        - Interview Scheduled -> Interview Completed
+        
+        Rules:
+        - Evaluated candidates must NOT proceed directly to Shortlisted or Interview Invited
+        - Only Shortlisted candidates may become Interview Invited
+        - Once a candidate is Rejected or in Waiting state, no further progression is allowed
+        - The state transition is auditable via the candidate's state field
+        """
+        valid_transitions = {
+            CandidateState.EVALUATED: [CandidateState.RECOMMENDED],
+            CandidateState.RECOMMENDED: [CandidateState.SHORTLISTED, CandidateState.WAITING, CandidateState.REJECTED],
+            CandidateState.SHORTLISTED: [CandidateState.INTERVIEW_INVITED],
+            CandidateState.INTERVIEW_INVITED: [CandidateState.INTERVIEW_SCHEDULED],
+            CandidateState.INTERVIEW_SCHEDULED: [CandidateState.INTERVIEW_COMPLETED],
+        }
+        
+        def _validate_transition(current: CandidateState, new_state: CandidateState) -> bool:
+            allowed = valid_transitions.get(current, [])
+            return new_state in allowed
+        
+        current_state = CandidateState.EVALUATED
+        if "state" in candidate and candidate["state"]:
+            try:
+                current_state = CandidateState(candidate["state"])
+            except ValueError:
+                pass
+        
+        if not _validate_transition(current_state, new_state):
+            allowed_list = valid_transitions.get(current_state, [])
+            raise ValueError(
+                f"Invalid transition from {current_state} to {new_state}. "
+                f"Allowed: {allowed_list}"
+            )
+        
+        candidate["state"] = new_state.value
+        return candidate
+    
+    def can_become_interview_invited(self, candidate: Dict[str, Any]) -> bool:
+        """Check if a candidate can be invited for an interview."""
+        state = candidate.get("state", "")
+        return state == CandidateState.SHORTLISTED.value
+    
+    def can_become_interview_scheduled(self, candidate: Dict[str, Any]) -> bool:
+        """Check if a candidate can be scheduled for an interview."""
+        state = candidate.get("state", "")
+        return state == CandidateState.INTERVIEW_INVITED.value
+    
+    def is_approved(self, candidate: Dict[str, Any]) -> bool:
+        """Check if a candidate has HR approval (is Shortlisted)."""
+        state = candidate.get("state", "")
+        return state == CandidateState.SHORTLISTED.value
+    
+    def get_state(self, candidate: Dict[str, Any]) -> str:
+        """Get the current state of a candidate."""
+        return candidate.get("state", CandidateState.EVALUATED.value)
+    
     def _first_value(self, value: Any) -> Optional[str]:
         """Return the first item from a list if present, otherwise return None."""
         if isinstance(value, list) and value:

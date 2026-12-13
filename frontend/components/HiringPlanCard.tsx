@@ -1,3 +1,10 @@
+"use client";
+
+import { motion } from "framer-motion";
+import { CheckCircle2 } from "lucide-react";
+import GlassCard from "./common/GlassCard";
+import MotionReveal from "./common/MotionReveal";
+
 type HiringPlan = {
   role: string;
   experience: string;
@@ -9,23 +16,33 @@ type HiringPlan = {
 
 export default function HiringPlanCard({ plan }: { plan: HiringPlan }) {
   return (
-    <div className="rounded-[2rem] border border-indigo-500/20 bg-indigo-500/5 p-6 shadow-glow backdrop-blur-xl">
-      <div className="mb-4 flex items-center justify-between gap-4">
-        <div>
-          <p className="text-sm uppercase tracking-[0.2em] text-indigo-200/80">Hiring plan</p>
-          <h3 className="mt-2 text-2xl font-semibold text-white">Ready for confirmation</h3>
-        </div>
-        <span className="rounded-3xl bg-white/5 px-4 py-2 text-xs uppercase tracking-[0.2em] text-slate-300">Review only</span>
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        {Object.entries(plan).map(([label, value]) => (
-          <div key={label} className="rounded-3xl border border-white/10 bg-slate-950/70 px-4 py-4">
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-400">{label.replace(/([A-Z])/g, ' $1')}</p>
-            <p className="mt-2 text-lg font-semibold text-white">{value || 'Not specified'}</p>
+    <MotionReveal>
+      <GlassCard className="border border-primary/20 p-6">
+        <div className="mb-4 flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm uppercase tracking-[0.2em] text-primary-300/80">Hiring plan</p>
+            <h3 className="mt-2 text-xl font-semibold text-white">Ready for confirmation</h3>
           </div>
-        ))}
-      </div>
-    </div>
+          <CheckCircle2 className="h-8 w-8 text-emerald-400" />
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          {Object.entries(plan).map(([label, value], i) => (
+            <motion.div
+              key={label}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.05 * i, duration: 0.3 }}
+              className="glass rounded-2xl px-4 py-3"
+            >
+              <p className="text-[11px] uppercase tracking-[0.2em] text-slate-400">
+                {label.replace(/([A-Z])/g, ' $1')}
+              </p>
+              <p className="mt-1 text-base font-semibold text-white">{value || 'Not specified'}</p>
+            </motion.div>
+          ))}
+        </div>
+      </GlassCard>
+    </MotionReveal>
   );
 }

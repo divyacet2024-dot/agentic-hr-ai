@@ -1,18 +1,28 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Loader2, Send, Sparkles } from 'lucide-react';
 import ChatMessage from './ChatMessage';
 import HiringPlanCard from './HiringPlanCard';
 import PlanTimeline from './PlanTimeline';
 import VoiceAssistantWidget from './VoiceAssistantWidget';
 import { ConversationManager, ManagerTurn } from '../conversation/ConversationManager';
 import { ConversationStage } from '../conversation/ConversationManager';
-import { IntentType } from '../conversation/IntentDetector';
-import { HiringEntities } from '../conversation/EntityExtractor';
+import { detectIntent, IntentType, isInformationalQuery } from '../conversation/IntentDetector';
+import { extractEntities, HiringEntities } from '../conversation/EntityExtractor';
 import { workflowManager, WorkflowState } from '../conversation/WorkflowManager';
 import WorkflowProgress from './WorkflowProgress';
 import { VoiceConversationController } from '../voice/VoiceConversationController';
 import { voiceManager } from '../voice/VoiceManager';
+import { useAuth } from '../contexts/AuthContext';
+import AppShell from './layout/AppShell';
+import GlassCard from './common/GlassCard';
+import MotionReveal from './common/MotionReveal';
+import AITypingIndicator from './common/AITypingIndicator';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { chatService } from '../conversation/ChatService';
+import type { GeminiResponse } from '../conversation/ChatService';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -45,14 +55,32 @@ const deriveSkillsFromRole = (role: string): string[] => {
 
 type ChatMessageItem = { role: 'assistant' | 'user'; text: string };
 
-const defaultAssistantIntro: ChatMessageItem = {
-  role: 'assistant',
-  text: 'Hello Priya 👋\n\nI am RecruitAI.\n\nHow can I help you today?',
-};
+const initialMessages: ChatMessageItem[] = [];
 
-const initialMessages: ChatMessageItem[] = [defaultAssistantIntro];
+function shouldUseHostedConversation(_message: string, _stage: ConversationStage): boolean {
+  return true;
+}
+
+function isProviderUnavailable(response: GeminiResponse): boolean {
+  return response.isUnavailable === true;
+}
+
+function hiringRequestFromMemory(memory: HiringEntities, message: string) {
+  const extracted = extractEntities(message);
+  const intent = detectIntent(message);
+  return {
+    role: extracted.role ?? memory.role ?? undefined,
+    skills: extracted.skills.length ? extracted.skills : memory.skills,
+    experience: extracted.experience ?? memory.experience ?? undefined,
+    location: extracted.location ?? memory.location ?? undefined,
+    headcount: extracted.openings ?? memory.openings ?? undefined,
+    ...(intent === IntentType.RECRUIT ? { active: true } : {}),
+  };
+}
 
 export default function ConversationDashboard() {
+  const { user } = useAuth();
+
   // Single manager instance reused for the lifetime of the component.
   const managerRef = useRef<ConversationManager | null>(null);
   if (!managerRef.current) {
@@ -60,16 +88,60 @@ export default function ConversationDashboard() {
   }
   const manager = managerRef.current;
 
-  // Voice controller created once, reusing the SAME ConversationManager so
-  // voice and text share the exact same conversation state.
-  const voiceControllerRef = useRef<VoiceConversationController | null>(null);
+  // Keep the latest visible dialogue available to voice turns without recreating
+  // the controller or losing its listening state.
+  const messagesRef = useRef<ChatMessageItem[]>(initialMessages);
+  const voiceAssistantRef = useRef<{
+    process: (message: string) => Promise<ManagerTurn> | ManagerTurn;
+    setUserName: (name: string | null) => void;
+    setUserId: (userId: string | null) => void;
+    clearHistory: () => void;
+  } | null>(null);
+  if (!voiceAssistantRef.current) {
+    voiceAssistantRef.current = {
+      process: async (message) => {
+        const stage = manager.getState().stage;
+        if (!shouldUseHostedConversation(message, stage)) return manager.process(message);
+        const context = JSON.stringify({
+          stage,
+          recruitment: manager.getState().memory,
+          candidate: manager.getState().candidate,
+          recentConversation: messagesRef.current.slice(-5).map(({ role, text }) => ({ role, text: text.slice(0, 500) })),
+        }).slice(0, 12000);
+        const state = manager.getState();
+        const response = await chatService.chat(message, context, true, hiringRequestFromMemory(state.memory, message));
+        if (response.error) {
+          if (!isProviderUnavailable(response)) {
+            return { ...state, text: response.error, intent: IntentType.UNKNOWN, isComplete: false, nextField: null };
+          }
+          const fallback = manager.process(message);
+          return { ...fallback, text: `${fallback.text}\n\nAI service unavailable` };
+        }
+        return {
+          text: response.text || 'AI service unavailable',
+          stage: state.stage,
+          intent: IntentType.UNKNOWN,
+          memory: state.memory,
+          isComplete: false,
+          nextField: null,
+          candidate: state.candidate,
+        };
+      },
+      setUserName: (name) => chatService.setUserName(name),
+      setUserId: (userId) => chatService.setUserId(userId),
+      clearHistory: () => chatService.clearHistory(),
+    };
+  }
+  const voiceControllerRef = useRef<VoiceConversationController<ManagerTurn> | null>(null);
   if (!voiceControllerRef.current) {
-    voiceControllerRef.current = new VoiceConversationController(manager, voiceManager);
+    voiceControllerRef.current = new VoiceConversationController<ManagerTurn>(voiceAssistantRef.current, voiceManager);
   }
   const voiceController = voiceControllerRef.current;
 
   const [messages, setMessages] = useState<ChatMessageItem[]>(initialMessages);
+  messagesRef.current = messages;
   const [inputValue, setInputValue] = useState('');
+  const [isSending, setIsSending] = useState(false);
   const [isPlanning, setIsPlanning] = useState(false);
   const [planStep, setPlanStep] = useState(0);
   const [hiringData, setHiringData] = useState({
@@ -82,11 +154,26 @@ export default function ConversationDashboard() {
   });
   const [isPlanReady, setIsPlanReady] = useState(false);
   const [workflowState, setWorkflowState] = useState<WorkflowState>(workflowManager.getState());
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Wire the authenticated user's identity into the voice controller so the
+  // assistant never assumes a hardcoded name like "Priya".
+  useEffect(() => {
+    chatService.setUserId(user?.user_id ?? null);
+    if (user?.name) {
+      voiceController.setUserName(user.name.split(' ')[0]);
+    }
+  }, [user, voiceController]);
 
   useEffect(() => {
     const unsub = workflowManager.subscribe(setWorkflowState);
     return unsub;
   }, []);
+
+  // Auto-scroll to bottom on new messages.
+  useEffect(() => {
+    scrollRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
 
   const activeRequest = useMemo(() => {
     return planStep > 0 || isPlanning;
@@ -121,7 +208,7 @@ export default function ConversationDashboard() {
   }, []);
 
   const startPlanningSequence = useCallback(
-    (userText: string) => {
+    (initialTurn: ManagerTurn) => {
       setIsPlanning(true);
       setPlanStep(0);
       addMessage({ role: 'assistant', text: 'Thinking...' });
@@ -132,26 +219,24 @@ export default function ConversationDashboard() {
           addMessage({ role: 'assistant', text: 'Planning recruitment workflow...' });
           setTimeout(() => {
             setPlanStep(2);
-            // Re-run the last message so the manager emits the first question.
-            const turn = manager.process(userText);
-            syncHiringData(turn.memory);
-            addMessage({ role: 'assistant', text: turn.text });
+            syncHiringData(initialTurn.memory);
+            addMessage({ role: 'assistant', text: initialTurn.text });
           }, 900);
         }, 900);
       }, 900);
     },
-    [manager]
+    []
   );
 
   // Shared turn application used by BOTH text and voice so they follow the
   // exact same pipeline (no duplicate business logic).
   const applyTurn = useCallback(
-    (turn: ManagerTurn, userText: string) => {
+    (turn: ManagerTurn) => {
       syncHiringData(turn.memory);
 
       // Start the planning sequence when a recruitment request begins.
       if (!activeRequest && turn.intent === IntentType.RECRUIT) {
-        startPlanningSequence(userText);
+        startPlanningSequence(turn);
         return;
       }
 
@@ -171,38 +256,63 @@ export default function ConversationDashboard() {
         return;
       }
 
-      // Greeting / other intents.
       addMessage({ role: 'assistant', text: turn.text });
     },
     [activeRequest, startWorkflow, startPlanningSequence]
   );
 
   // Wire voice turns through the SAME pipeline as typed text.
-  // The controller already runs manager.process() and emits the turn, so we
-  // only drive the UI here (no re-processing, no duplicate business logic).
   useEffect(() => {
     const unsubTurn = voiceController.onTurn((turn, transcript) => {
       if (transcript) {
         addMessage({ role: 'user', text: transcript });
       }
-      applyTurn(turn, transcript);
+      applyTurn(turn);
     });
     return () => {
       unsubTurn();
     };
   }, [voiceController, applyTurn]);
 
-  const handleUserSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleUserSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = inputValue.trim();
-    if (!trimmed) return;
+    if (!trimmed || isSending) return;
 
     addMessage({ role: 'user', text: trimmed });
     setInputValue('');
-
-    // Run the full conversation pipeline through the manager.
-    const turn = manager.process(trimmed);
-    applyTurn(turn, trimmed);
+    setIsSending(true);
+    try {
+      const stage = manager.getState().stage;
+      const state = manager.getState();
+      if (shouldUseHostedConversation(trimmed, stage)) {
+        const context = JSON.stringify({
+          stage,
+          recruitment: state.memory,
+          recentConversation: messagesRef.current.slice(-5).map(({ role, text }) => ({ role, text: text.slice(0, 500) })),
+        }).slice(0, 12000);
+        const response = await chatService.chat(trimmed, context, true, hiringRequestFromMemory(state.memory, trimmed));
+        if (response.error) {
+          if (!isProviderUnavailable(response)) {
+            addMessage({ role: 'assistant', text: response.error });
+          } else {
+            const turn = manager.process(trimmed);
+            applyTurn({ ...turn, text: `${turn.text}\n\nAI service unavailable` });
+          }
+        } else {
+          addMessage({ role: 'assistant', text: response.text || 'AI service unavailable' });
+        }
+      }
+    } catch (error) {
+      addMessage({
+        role: 'assistant',
+        text: error instanceof Error
+          ? `I couldn't reach the assistant: ${error.message}`
+          : "I couldn't reach the assistant. Please try again.",
+      });
+    } finally {
+      setIsSending(false);
+    }
   };
 
   const handleConfirmWorkflow = useCallback(
@@ -225,86 +335,86 @@ export default function ConversationDashboard() {
     setPlanStep(0);
   }, []);
 
-  const completePlanPreparation = () => {
-    setPlanStep(3);
-    setIsPlanReady(true);
-    addMessage({ role: 'assistant', text: 'All information has been collected. Here is the complete hiring plan.' });
-  };
-
   return (
-    <div className="min-h-screen bg-slate-950/90 px-4 py-6 sm:px-6 lg:px-8">
-      <div className="mx-auto flex max-w-[1400px] flex-col gap-6">
-        <header className="rounded-[2rem] border border-white/10 bg-slate-900/80 p-6 shadow-glow backdrop-blur-xl">
-          <div className="flex flex-col gap-6 xl:flex-row xl:items-center xl:justify-between">
+    <AppShell>
+      <div className="mx-auto flex max-w-[1400px] flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
+        {/* Header */}
+        <MotionReveal>
+          <GlassCard className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <p className="text-sm uppercase tracking-[0.24em] text-indigo-300/80">RecruitAI OS</p>
-              <h1 className="mt-3 text-4xl font-semibold text-white md:text-5xl">Conversation Engine</h1>
-              <p className="mt-3 max-w-2xl text-base leading-8 text-slate-300">
+              <p className="text-sm uppercase tracking-[0.24em] text-primary-300/80">RecruitAI OS</p>
+              <h1 className="mt-2 text-3xl font-semibold text-white sm:text-4xl">Conversation Engine</h1>
+              <p className="mt-2 max-w-2xl text-sm leading-7 text-slate-400">
                 An HR planner that detects hiring requests, collects missing details one at a time, and prepares a confirmation-ready hiring workflow.
               </p>
             </div>
-            <div className="inline-flex items-center gap-3 rounded-3xl border border-white/10 bg-slate-950/70 px-5 py-4 text-sm text-slate-200 shadow-inner">
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-300">Voice</span>
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-slate-950/50 px-4 py-2 text-sm text-slate-300">
+              <Sparkles className="h-4 w-4 text-accent-300" />
               Voice Enabled
             </div>
-          </div>
-        </header>
+          </GlassCard>
+        </MotionReveal>
 
-        {/* Voice Assistant Widget - Integrated into the header area */}
-        <div className="rounded-[2rem] border border-white/10 bg-slate-900/80 p-4 shadow-glow backdrop-blur-xl">
+        {/* Voice orb control */}
+        <MotionReveal delay={0.05}>
           <VoiceAssistantWidget controller={voiceController} />
-        </div>
+        </MotionReveal>
 
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
-          <section className="space-y-6">
-            <div className="rounded-[2rem] border border-white/10 bg-slate-900/80 p-6 shadow-glow backdrop-blur-xl">
-              <div className="space-y-4">
+        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
+          {/* Chat column */}
+          <section className="flex min-h-[480px] flex-col">
+            <GlassCard className="flex flex-1 flex-col p-6">
+              <div className="flex-1 space-y-4 overflow-y-auto pr-1">
                 {messages.map((message, index) => (
                   <ChatMessage key={`${index}-${message.text}`} message={message} />
                 ))}
+                {isPlanning && <AITypingIndicator label="RecruitAI is planning..." />}
+                <div ref={scrollRef} />
               </div>
 
-              <form onSubmit={handleUserSubmit} className="mt-6 flex flex-col gap-4 sm:flex-row">
-                <label className="sr-only" htmlFor="chat-input">
-                  Send a message
-                </label>
-                <input
-                  id="chat-input"
+              {/* Composer */}
+              <form onSubmit={handleUserSubmit} className="mt-6 flex items-center gap-3">
+                <Input
                   value={inputValue}
                   onChange={(event) => setInputValue(event.target.value)}
                   placeholder={activeRequest ? 'Answer the prompt or add context...' : 'Ask RecruitAI about hiring or recruiting...'}
-                  className="min-h-[52px] flex-1 rounded-3xl border border-white/10 bg-slate-950/80 px-5 py-4 text-sm text-slate-100 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20"
+                  className="h-12 flex-1 rounded-2xl border-white/10 bg-slate-950/60 px-5"
+                  aria-label="Send a message"
                 />
-                <button
-                  type="submit"
-                  className="inline-flex h-14 items-center justify-center rounded-3xl bg-indigo-500 px-6 text-sm font-semibold text-white transition hover:bg-indigo-400"
-                >
-                  Send
-                </button>
+                <Button type="submit" size="icon" className="h-12 w-12 rounded-2xl" aria-label={isSending ? "RecruitAI is responding" : "Send"} disabled={isSending}>
+                  {isSending ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
+                </Button>
               </form>
-            </div>
+            </GlassCard>
           </section>
 
+          {/* Side column */}
           <aside className="space-y-6">
-            <div className="rounded-[2rem] border border-white/10 bg-slate-900/80 p-6 shadow-glow backdrop-blur-xl">
-              <p className="text-sm uppercase tracking-[0.2em] text-indigo-300/80">Quick start</p>
-              <h2 className="mt-2 text-2xl font-semibold text-white">Assistant prompt</h2>
-              <p className="mt-4 text-sm leading-7 text-slate-400">
-                Send a hiring request like “I need to hire a product manager for our Bangalore office” and the assistant will guide you through planning without calling backend APIs.
-              </p>
-            </div>
+            <MotionReveal delay={0.05}>
+              <GlassCard className="p-6">
+                <p className="text-sm uppercase tracking-[0.2em] text-primary-300/80">Quick start</p>
+                <h2 className="mt-2 text-xl font-semibold text-white">Assistant prompt</h2>
+                <p className="mt-3 text-sm leading-7 text-slate-400">
+                  Send a hiring request like "I need to hire a product manager for our Bangalore office" and the assistant will guide you through planning.
+                </p>
+              </GlassCard>
+            </MotionReveal>
 
-            <PlanTimeline currentStep={planStep} />
+            <MotionReveal delay={0.1}>
+              <PlanTimeline currentStep={planStep} />
+            </MotionReveal>
 
             {activeRequest && !isPlanReady && (
-              <div className="rounded-[2rem] border border-white/10 bg-slate-900/80 p-6 shadow-glow backdrop-blur-xl">
-                <p className="text-sm uppercase tracking-[0.2em] text-indigo-300/80">Next question</p>
-                <p className="mt-3 text-lg font-semibold text-white">
-                  {manager.getState().memory.role
-                    ? 'Continue adding details or confirm the plan.'
-                    : 'What role are you hiring for?'}
-                </p>
-              </div>
+              <MotionReveal delay={0.05}>
+                <GlassCard className="p-6">
+                  <p className="text-sm uppercase tracking-[0.2em] text-primary-300/80">Next question</p>
+                  <p className="mt-3 text-lg font-semibold text-white">
+                    {manager.getState().memory.role
+                      ? 'Continue adding details or confirm the plan.'
+                      : 'What role are you hiring for?'}
+                  </p>
+                </GlassCard>
+              </MotionReveal>
             )}
 
             {isPlanReady && <HiringPlanCard plan={hiringData} />}
@@ -319,6 +429,6 @@ export default function ConversationDashboard() {
           </aside>
         </div>
       </div>
-    </div>
+    </AppShell>
   );
 }

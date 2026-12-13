@@ -175,6 +175,17 @@ class RAGService:
                 mode="extractive",
             )
 
+        if self.vector_store.count_chunks(knowledge_base) == 0:
+            return RAGAnswer(
+                answer=(
+                    "I can't confirm this policy because no documents are indexed in this "
+                    "knowledge base yet. Please ask HR or add the current policy document."
+                ),
+                confidence=0.0,
+                used_fallback=True,
+                mode="extractive",
+            )
+
         # Embed the query (REUSED EmbeddingService).
         query_embedding = self.embedding_service.embed(question)
 

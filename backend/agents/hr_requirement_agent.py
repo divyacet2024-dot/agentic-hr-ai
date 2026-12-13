@@ -27,10 +27,14 @@ class HRRequirementAgent:
         try:
             job_role = self._validate_required_string(requirements.get("job_role"), "job_role")
             required_skills = self._validate_skills(requirements.get("required_skills"))
-            minimum_cgpa = self._validate_cgpa(requirements.get("minimum_cgpa"))
-            experience = self._validate_required_string(requirements.get("experience"), "experience")
-            location = self._validate_required_string(requirements.get("location"), "location")
-            education = self._validate_required_string(requirements.get("education"), "education")
+            minimum_cgpa = self._validate_cgpa(
+                requirements.get("minimum_cgpa")
+                if requirements.get("minimum_cgpa") is not None
+                else 0.0
+            )
+            experience = self._validate_optional_string(requirements.get("experience"), "experience")
+            location = self._validate_optional_string(requirements.get("location"), "location")
+            education = self._validate_optional_string(requirements.get("education"), "education")
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid requirements payload: {exc}") from exc
 
@@ -61,6 +65,13 @@ class HRRequirementAgent:
             raise ValueError(f"{field_name} cannot be empty.")
 
         return cleaned
+
+    def _validate_optional_string(self, value: Any, field_name: str) -> str:
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise TypeError(f"{field_name} must be a string.")
+        return value.strip()
 
     def _validate_skills(self, value: Any) -> List[str]:
         if not isinstance(value, list):

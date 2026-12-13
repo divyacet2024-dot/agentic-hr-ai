@@ -26,7 +26,9 @@ const FIELD_QUESTIONS: Record<string, string> = {
   location: "Which location is this hiring for?",
   experience: "What minimum experience is required?",
   cgpa: "What is the minimum CGPA requirement?",
+  education: "What is the minimum education requirement?",
   workMode: "Should this role be Remote, Hybrid, or Onsite?",
+  skills: "Which core technical skills should candidates have?",
 };
 
 /**
